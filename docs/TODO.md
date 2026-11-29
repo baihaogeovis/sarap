@@ -6,7 +6,7 @@
 
 - [x] 补 `engine/Dockerfile`，让 `docker compose --profile engine up --build` 能以 mock 拉起引擎并后台跑任务。缺 `gpt` 的真实模式仍以 `GPT_NOT_FOUND` 失败。
 - [x] mock 值班主路径：按项目区域（analysis_crs / AOI 可配）创建洪水任务，可选已入仓影像和已发布本底；mock 引擎跑完后，任务列表、任务详情和质检页能看到 succeeded 与 draft 产品。不下载 Sentinel-1，不需要 SNAP。
-- [ ] 钉死第一版产品发布路径，并改 `apps/api` 的状态机、测试和 `apps/api/README.md` 使之与口径一致。需求与里程碑要求 `draft → submit → pending_qc → publish`（或 reject 回 `draft`），未质检不得进入默认一张图和简报；GIS v1.1.1 则允许 P0 最短发布。当前代码仍允许 `draft` 直接发布。撤回仅管理员、再发布必须新版本且 `re_qc_required`、时效用 `suggested_target_minutes=240` 这些保持不变。
+- [x] 钉死第一版产品发布路径：`draft → submit → pending_qc → publish`（或 reject 回 `draft`）。`draft` 不能直接发布，管理员也不行；GIS v1.1.1 的 P0 最短发布不是 v1 路径。未质检产品不进默认一张图和简报。撤回仅管理员、再发布必须新版本且 `re_qc_required`、时效用 `suggested_target_minutes=240`，这些保持不变。
 - [x] 一张图默认视图展示所选区域已发布产品的淹没/水体矢量。mock 把 GeoJSON 随入库回传，API 按该区域 `analysis_crs` 转到 `EPSG:4326` 给 OpenLayers。草稿、待质检、已撤回不进默认图；没有已发布产品时显示空状态。
 - [x] 影响对象、应急图和简报：在分析网格上把道路、居民点、行政区叠到淹没或提取水体上，算出面积和影响统计；一张图和默认简报只用已发布产品。演示用仓内 `fixture:public_validation_window`，不入库 Sen1Floods11，也不把某个国内流域写成已有标注。已发布产品可下载 GeoPDF。国内 Sentinel-1 实景和 SNAP `gpt` 仍未做。
 - [x] 一张图 COG 瓦片：已发布产品的本次淹没 / 提取水体 / 本底水体以 RGBA COG 提供，默认地图用 XYZ 瓦片缩放。点选可识别栅格类。PNG 仍是应急图预览，正式出图是 GeoPDF。国内实景和 SNAP 正射不在此项。

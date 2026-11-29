@@ -27,7 +27,7 @@ P0 / P1 口径（v1.1.0）：
 - **P0 允许无本底出准范围**。无本底时 `class_map` 用 `5=extracted_water` 表示确定水体，不写 2/3；可出空的「本次淹没」层并在元数据写 `flood_event_status=baseline_missing`。面积字段用 `extracted_water_ha`，文案为「提取水体面积（未扣本底）」，不得写成「本次淹没」。
 - **有本底**时官方口径：`flood_event = water_current_hard AND NOT water_baseline_effective`。`class_map` 写 2/3，不写 5；同时给出 `water_current_ha` 与 `flood_event_ha`。本底 nodata 不得算本次淹没。
 - 面积是 P0 必出。交叉统计（县/乡镇、道路相交长度、居民点）是 P1，且仅在已配置影响对象时才出；未配置只给面积并说明「未配置影响对象，不出交叉结论」。耕地为扩展，不是 P1 必选。禁止空壳指标。
-- 质控旗标 P0 就要写（建成区默认降为低置信等）。一般警告不阻断最短发布。硬错误才失败：SNAP 失败、网格不对齐、有效覆盖过低。
+- 质控旗标 P0 就要写（建成区默认降为低置信等）。一般警告不让任务失败，也不代替平台质检。硬错误才失败：SNAP 失败、网格不对齐、有效覆盖过低。
 - 对外时效：数据就绪后建议 ≤ **4 小时** 出准范围与面积，验证前不作合同承诺。必须记录 `data_ready_at`、`submitted_at`、`processed_at`。内部 10+40+10 分钟只写入任务日志 / `internal_budget_minutes`，不是对外 SLA，也不再使用「对外 SLA=60 分钟」。
 
 ## 安装

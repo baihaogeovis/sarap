@@ -11,11 +11,11 @@ from app.models.base import utcnow
 from app.services import audit
 from app.services.baselines import has_published_baseline
 
-# P0 short publish: draft -> published is allowed (duty_officer and admin).
-# pending_qc is kept for P1 full QC. Reject returns to draft, never withdrawn.
+# v1 requires QC before a product can be published. GIS v1.1.1 P0 shortest
+# publish (draft -> published) is not an allowed path for any role, including admin.
+# Reject returns to draft and never uses withdrawn.
 TRANSITIONS: dict[tuple[str, str], str] = {
     ("draft", "submit"): "pending_qc",
-    ("draft", "publish"): "published",
     ("pending_qc", "reject"): "draft",
     ("pending_qc", "publish"): "published",
     ("published", "withdraw"): "withdrawn",
@@ -126,12 +126,6 @@ def transition(
     reason: str = "",
 ) -> Product:
     principal.require(REQUIRED_PERM[action])
-    if action == "publish" and product.re_qc_required and product.status == "draft":
-        raise APIError(
-            409,
-            "re_qc_required",
-            "撤回后的新版本必须重新质检，不能走 P0 最短发布",
-        )
     if action == "reject":
         why = (reason or comment).strip()
         if not why:
@@ -150,9 +144,10 @@ def transition(
     if action == "submit":
         if product.submitted_at is None:
             product.submitted_at = now
+        # Submit is the only way into pending_qc, so a re-QC version cannot skip review.
         product.re_qc_required = False
     elif action == "reject":
-        # P1: return to draft with a required reason. Never use withdrawn for a QC reject.
+        # Return to draft with a required reason. Never use withdrawn for a QC reject.
         product.reviewed_by = principal.id if principal.typ == "user" else product.reviewed_by
         product.reviewed_at = now
         product.review_comment = comment or reason

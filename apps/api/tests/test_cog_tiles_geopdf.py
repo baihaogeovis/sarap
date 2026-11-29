@@ -87,6 +87,7 @@ def test_published_product_serves_tiles_cog_and_geopdf(client, db):
         headers=ro,
     ).status_code == 404
 
+    assert client.post(f"/api/v1/products/{product_id}/submit", json={}, headers=duty).status_code == 200
     assert client.post(f"/api/v1/products/{product_id}/publish", json={}, headers=duty).status_code == 200
 
     mapped = client.get(
@@ -171,6 +172,7 @@ def test_cog_geokey_matches_analysis_crs(client, db):
     _, project, area = demo_ids(db)
     created = _create(client, duty, project, area)
     product_id = created.json()["data"]["id"]
+    assert client.post(f"/api/v1/products/{product_id}/submit", json={}, headers=duty).status_code == 200
     assert client.post(f"/api/v1/products/{product_id}/publish", json={}, headers=duty).status_code == 200
     cog = client.get(f"/api/v1/products/{product_id}/layers/water_current/cog", headers=duty)
     assert cog.status_code == 200

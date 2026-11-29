@@ -77,6 +77,7 @@ def test_map_reprojects_published_layer_and_hides_the_rest(client, db):
     published = _create(client, duty, project, area, title="已发布范围", geojson=published_geo)
     assert published.status_code == 201, published.text
     published_id = published.json()["data"]["id"]
+    assert client.post(f"/api/v1/products/{published_id}/submit", json={}, headers=duty).status_code == 200
     assert client.post(f"/api/v1/products/{published_id}/publish", json={}, headers=duty).status_code == 200
 
     draft = _create(client, duty, project, area, title="草稿范围", geojson=draft_geo)
@@ -89,6 +90,7 @@ def test_map_reprojects_published_layer_and_hides_the_rest(client, db):
 
     withdrawn = _create(client, duty, project, area, title="已撤回范围", geojson=draft_geo)
     withdrawn_id = withdrawn.json()["data"]["id"]
+    assert client.post(f"/api/v1/products/{withdrawn_id}/submit", json={}, headers=duty).status_code == 200
     assert client.post(f"/api/v1/products/{withdrawn_id}/publish", json={}, headers=duty).status_code == 200
     assert client.post(
         f"/api/v1/products/{withdrawn_id}/withdraw",
@@ -111,6 +113,7 @@ def test_map_reprojects_published_layer_and_hides_the_rest(client, db):
     )
     assert bare.status_code == 201, bare.text
     bare_id = bare.json()["data"]["id"]
+    assert client.post(f"/api/v1/products/{bare_id}/submit", json={}, headers=duty).status_code == 200
     assert client.post(f"/api/v1/products/{bare_id}/publish", json={}, headers=duty).status_code == 200
 
     mapped = client.get(
@@ -129,6 +132,16 @@ def test_map_reprojects_published_layer_and_hides_the_rest(client, db):
     assert draft_id not in ids
     assert pending_id not in ids
     assert withdrawn_id not in ids
+
+    preview = client.get(
+        "/api/v1/briefings/preview",
+        params={"area_id": str(area.id), "project_id": str(project.id), "scene_code": "flood"},
+        headers=ro,
+    )
+    assert preview.status_code == 200, preview.text
+    briefing_product_id = preview.json()["data"]["product"]["id"]
+    assert briefing_product_id in {published_id, bare_id}
+    assert briefing_product_id not in {draft_id, pending_id, withdrawn_id}
 
     shown = next(item for item in body["products"] if item["id"] == published_id)
     assert shown["status"] == "published"
@@ -234,6 +247,7 @@ def test_computed_product_shows_inundation_separate_from_baseline(client, db):
     assert product["flood_event_status"] == "computed"
     assert product["suggested_target_minutes"] == 240
     product_id = product["id"]
+    assert client.post(f"/api/v1/products/{product_id}/submit", json={}, headers=duty).status_code == 200
     assert client.post(f"/api/v1/products/{product_id}/publish", json={}, headers=duty).status_code == 200
 
     mapped = client.get("/api/v1/products/map", params={"area_id": str(area.id)}, headers=duty)

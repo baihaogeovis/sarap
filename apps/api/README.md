@@ -10,12 +10,12 @@
 
 | 批次 | 平台行为 |
 | --- | --- |
-| **P0 值班员出图** | 无本底也可开通洪水场景（返回 `meta.warnings`，**不** 403/400 阻断）。任务成功后 **duty_officer 与 admin** 都可把 `draft` 直接发布到一张图，不必先走 `pending_qc`。无本底面积字段为 `extracted_water_ha`，文案「提取水体面积（未扣本底）」；不产出对外名为「本次淹没」的图层（`flood_event_status=baseline_missing`）。有本底同时给 `water_current_ha` 与 `flood_event_ha`。缺已发布 `permanent_water` 时不允许「启用自动本次淹没发布」，但不阻断准范围任务与最短发布。一般质控警告不阻断 P0 发布；硬错误（`PROCESSING_FAILED` / `GRID_MISALIGNED` / `COVERAGE_TOO_LOW`）才失败。 |
-| **P1（模型与接口已落，不挡 P0）** | `data_asset` + `data_asset_version`（仅 `review_status=published` 可被「本次淹没」引用）。完整质检打回：`pending_qc` → `draft`，**必须填原因**，不要把 `withdrawn` 当打回。交叉统计（县/乡镇、道路、居民点，耕地仅在几何真的传入时）由引擎在分析网格上计算后写入 `impact_stat`。未配置对象、或几何不可读时不返回空壳、不把 0 当成已测量。面积统计仍然总是写。默认一张图 `GET /products/map` 和默认简报 `GET /briefings/preview` 只读已发布产品。 |
-| **COG 瓦片与 GeoPDF** | 已发布产品若带显示栅格，地图响应里的 `rasters` 给出 XYZ `tile_template` 和 `cog_path`。瓦片是 Web Mercator PNG，COG 是分析坐标系的 RGBA GeoTIFF。`GET /products/{id}/emergency-map.pdf` 以及简报上的同名下载只对 `published` 返回。发布状态机没有改。 | |
-| **权限（已锁定）** | 值班员可质检（`product.qc`）并发布（`product.publish`），**不能撤回**。仅 admin 可 `product.withdraw`。撤回后只读与默认一张图（`?for_map=true`）不可见。再发布必须新版本且 `re_qc_required`（禁止最短发布，须重新提交质检）。禁止就地改已发布记录。readonly 默认只见 `published`。 |
+| **P0 值班员出图** | 无本底也可开通洪水场景（返回 `meta.warnings`，**不** 403/400 阻断）。任务成功后产品是 `draft`。**duty_officer 与 admin** 都必须先 `submit` 到 `pending_qc`，才能 `publish`；从 `draft` 直接发布一律 409 `invalid_transition`，管理员也不例外。GIS v1.1.1 的 P0 最短发布不是 v1 路径。无本底面积字段为 `extracted_water_ha`，文案「提取水体面积（未扣本底）」；不产出对外名为「本次淹没」的图层（`flood_event_status=baseline_missing`）。有本底同时给 `water_current_ha` 与 `flood_event_ha`。缺已发布 `permanent_water` 时不允许「启用自动本次淹没发布」，但不阻断准范围任务。一般质控警告不阻断提交质检；硬错误（`PROCESSING_FAILED` / `GRID_MISALIGNED` / `COVERAGE_TOO_LOW`）才失败。 |
+| **P1（模型与接口已落，不挡 P0）** | `data_asset` + `data_asset_version`（仅 `review_status=published` 可被「本次淹没」引用）。质检打回属于 v1 产品状态机：`pending_qc` → `draft`，**必须填原因**，不要把 `withdrawn` 当打回。交叉统计（县/乡镇、道路、居民点，耕地仅在几何真的传入时）由引擎在分析网格上计算后写入 `impact_stat`。未配置对象、或几何不可读时不返回空壳、不把 0 当成已测量。面积统计仍然总是写。默认一张图 `GET /products/map` 和默认简报 `GET /briefings/preview` 只读已发布产品；`draft`、`pending_qc`、`withdrawn` 不进入这两处默认视图。 |
+| **COG 瓦片与 GeoPDF** | 已发布产品若带显示栅格，地图响应里的 `rasters` 给出 XYZ `tile_template` 和 `cog_path`。瓦片是 Web Mercator PNG，COG 是分析坐标系的 RGBA GeoTIFF。`GET /products/{id}/emergency-map.pdf` 以及简报上的同名下载只对 `published` 返回。草稿、待质检和已撤回没有这份文件。 |
+| **权限（已锁定）** | 值班员可提交质检（`product.submit`）、打回（`product.qc`），并在 `pending_qc` 上发布（`product.publish`）。**不能撤回**，也不能从 `draft` 直接发布。仅 admin 可 `product.withdraw`。撤回后只读用户与默认一张图（`?for_map=true`）不可见，并留下审计。再发布必须新版本且 `re_qc_required`（新版本仍是 `draft`，须重新 `submit` → `pending_qc` → `publish`）。禁止就地改已发布记录。readonly 默认只见 `published`。时效仍是 `suggested_target_minutes=240`，是建议，不是合同 SLA。 |
 
-产品 `status`：`draft` / `pending_qc` / `published` / `withdrawn`（`pending_qc` 对应此前的 pending_review）。本底版本用独立的 `review_status`：`draft` / `pending_review` / `published` / `rejected` / `deprecated`，不要和产品状态混用。
+产品 `status`：`draft` / `pending_qc` / `published` / `withdrawn`（`pending_qc` 对应此前的 pending_review）。合法迁移只有 `draft → submit → pending_qc → publish`，以及 `pending_qc → reject → draft`、`published → withdraw`（仅 admin）。撤回后的新版本从 `draft` 重新走同一条路径。本底版本用独立的 `review_status`：`draft` / `pending_review` / `published` / `rejected` / `deprecated`，不要和产品状态混用。
 
 ## 如何运行
 
@@ -85,7 +85,7 @@ Postgres 部署：`alembic upgrade head` 后启动；上线需加载 0002 迁移
 - 区域：`/projects/{id}/areas`、`/areas/{id}`
 - 编目：`/datasets`；本底资产 `/data-assets`、`/data-asset-versions/{id}/submit|publish|reject|deprecate`
 - 任务：`POST /tasks`（可传 `idempotency_key`；未传时平台按 `(scene_id, area_id, s1_product_id, baseline_version_id, algo_profile_id, param_hash)` 生成（`scene_id` 为平台场景 UUID，与引擎调度载荷一致；无 `s1_product_id` 时不自动生成））、`force_rerun`、列表/详情、取消、`/rerun`
-- 产品：草稿、P0 `POST /{id}/publish`、`/submit`、`/reject`（必填原因）、`/withdraw`（admin）、`/new-version`、`/layers`、`/stats`
+- 产品：`POST /products/{id}/submit`（仅 `draft`）、`/publish`（仅 `pending_qc`）、`/reject`（仅 `pending_qc`，必填原因）、`/withdraw`（admin，已发布）、`/new-version`、`/layers`、`/stats`
 - 简报：草稿 CRUD、发布、归档
 - 内部：`/internal/products`、`/internal/tasks/{id}/events`
 

@@ -49,9 +49,9 @@ JWT 访问令牌包含 `sub`、`typ`（`user` 或 `service`）、`org_id`、`rol
 2. 平台记录任务，并在配置了引擎地址时调用引擎内部接口。
 3. 引擎跑官方 SNAP 链，或文档化的 mock 通路。
 4. 成功后引擎把产物送到平台入库接口，产品进入 `draft`。
-5. 值班员或管理员可将产品提交质检（`pending_qc`），打回 `draft`（须填原因），或发布为 `published`。已发布记录不可原地改写：由管理员撤回（`withdrawn`）后，再发布必须出新版本并重新质检。状态迁移都要留审计。
+5. 值班员或管理员把草稿提交质检（`pending_qc`），再发布为 `published`，或打回 `draft`（须填原因）。从 `draft` 直接发布会被拒绝，管理员也不例外。GIS 规范 v1.1.1 的 P0 最短发布不是第一版路径。已发布记录不可原地改写：由管理员撤回（`withdrawn`）后，再发布必须出新版本并重新质检。状态迁移都要留审计。
 
-需求说明、界面主路径和里程碑把「简单质检通过后再进入默认一张图和简报」写进了第一版；GIS 规范 v1.1.1 另有「处理成功后可最短发布、完整打回放后续」的表述。当前 API 实现仍保留了从 `draft` 直接发布的路径。这一条还没有由产品负责人最终钉死，后续只改状态机和测试，不在本次导入里擅自改代码。
+未质检的产品（`draft`、`pending_qc`、`withdrawn`）不进入默认一张图和默认简报。
 
 失败或未发布任务可按原参数重跑：相同幂等键返回已有任务/产品；`force_rerun` 升版本并保留旧产品，已发布成果不得被重跑静默覆盖，失败现场要保留。区域停用或场景关闭后禁止新建任务，进行中的任务可以跑完并继续质检发布，历史和已发布成果仍可查看。
 
@@ -145,7 +145,7 @@ Generic product and task tables store `scene_id` / `scene_code` plus `metadata_j
 2. The platform records the task and calls the engine internal API when an engine URL is configured.
 3. The engine runs the official SNAP chain (see `docs/engine-design.md`) or a documented mock path.
 4. On success the engine posts artifacts to the platform ingest endpoint. Products enter `draft`.
-5. `duty_officer` or `admin` may submit to QC (`pending_qc`), reject back to `draft`, or publish (`published`). A published row is never edited in place: `admin` withdraws it, then a new version is created. Every transition is audited.
+5. `duty_officer` or `admin` submits a draft to QC (`pending_qc`), then publishes it or rejects it back to `draft` (a reason is required). Publish from `draft` is rejected for every role, including admin. The GIS v1.1.1 P0 shortest-publish option is not a v1 path. A published row is never edited in place: `admin` withdraws it, then a new version is created with `re_qc_required` and must pass QC again. Every transition is audited. Draft, pending QC, and withdrawn products stay off the default one-map and the default briefing.
 
 ## One-map and briefings
 

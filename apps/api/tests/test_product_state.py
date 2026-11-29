@@ -15,12 +15,41 @@ def _create_draft(client, headers, title="淹没范围"):
     return created.json()["data"]
 
 
+def test_draft_cannot_publish(client):
+    admin = auth_header(login(client, "admin@sarap.local", "admin123"))
+    duty = auth_header(login(client, "duty@sarap.local", "duty123"))
+    product = _create_draft(client, admin)
+    product_id = product["id"]
+
+    for headers in (admin, duty):
+        illegal = client.post(f"/api/v1/products/{product_id}/publish", headers=headers, json={})
+        assert illegal.status_code == 409
+        assert illegal.json()["error"]["code"] == "invalid_transition"
+    still = client.get(f"/api/v1/products/{product_id}", headers=admin)
+    assert still.json()["data"]["status"] == "draft"
+    assert still.json()["data"]["published_at"] is None
+
+    # Reject is only legal from pending_qc.
+    rejected = client.post(
+        f"/api/v1/products/{product_id}/reject",
+        headers=admin,
+        json={"reason": "还没提交"},
+    )
+    assert rejected.status_code == 409
+    assert rejected.json()["error"]["code"] == "invalid_transition"
+
+
 def test_full_lifecycle_and_audit(client):
     admin = auth_header(login(client, "admin@sarap.local", "admin123"))
     product = _create_draft(client, admin)
     product_id = product["id"]
     assert product["status"] == "draft"
     assert product["version"] == 1
+    assert product["suggested_target_minutes"] == 240
+
+    skipped = client.post(f"/api/v1/products/{product_id}/publish", headers=admin, json={})
+    assert skipped.status_code == 409
+    assert skipped.json()["error"]["code"] == "invalid_transition"
 
     submitted = client.post(f"/api/v1/products/{product_id}/submit", headers=admin, json={})
     assert submitted.json()["data"]["status"] == "pending_qc"
@@ -28,6 +57,11 @@ def test_full_lifecycle_and_audit(client):
     rejected = client.post(f"/api/v1/products/{product_id}/reject", headers=admin, json={"comment": "范围需复核"})
     assert rejected.json()["data"]["status"] == "draft"
     assert "范围需复核" in rejected.json()["data"]["review_comment"]
+
+    # A rejected product is a draft again and still cannot be published in place.
+    after_reject = client.post(f"/api/v1/products/{product_id}/publish", headers=admin, json={})
+    assert after_reject.status_code == 409
+    assert after_reject.json()["error"]["code"] == "invalid_transition"
 
     client.post(f"/api/v1/products/{product_id}/submit", headers=admin, json={})
     published = client.post(f"/api/v1/products/{product_id}/publish", headers=admin, json={"comment": "通过"})
