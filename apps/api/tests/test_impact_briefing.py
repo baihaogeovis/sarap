@@ -149,6 +149,7 @@ def test_default_map_and_briefing_use_published_impact_only(client, db):
     assert "开阔水体县" in names
     assert client.get(f"/api/v1/products/{draft_id}/stats", headers=ro).status_code == 404
 
+    assert client.post(f"/api/v1/products/{published_id}/submit", json={}, headers=duty).status_code == 200
     assert client.post(f"/api/v1/products/{published_id}/publish", json={}, headers=duty).status_code == 200
 
     mapped = client.get(

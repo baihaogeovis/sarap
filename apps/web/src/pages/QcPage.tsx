@@ -34,7 +34,7 @@ export function QcPage() {
 
   return (
     <>
-      <p className="page-lead">值班员和管理员可以对产品进行质检并发布。撤回已发布产品仅管理员可执行。第一版产品不含水深。</p>
+      <p className="page-lead">草稿须先提交质检。值班员和管理员在待质检上发布或打回，不能从草稿直接发布。撤回已发布产品仅管理员可执行。第一版产品不含水深。</p>
       <div className="field" style={{ maxWidth: 420 }}>
         <label>质检意见 / 撤回原因</label>
         <input value={comment} onChange={(e) => setComment(e.target.value)} placeholder="打回时必须填写原因" />

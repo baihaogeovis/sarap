@@ -27,7 +27,7 @@ def _draft(client: TestClient, db: Session, headers: dict, **extra) -> dict:
     return resp.json()["data"]
 
 
-def test_duty_officer_can_short_publish_and_qc_but_not_withdraw(client, db):
+def test_duty_officer_must_qc_before_publish_and_cannot_withdraw(client, db):
     duty = duty_headers(client)
     admin = admin_headers(client)
     product = _draft(client, db, duty)
@@ -35,8 +35,19 @@ def test_duty_officer_can_short_publish_and_qc_but_not_withdraw(client, db):
     assert product["flood_event_status"] == "baseline_missing"
     assert product["extracted_water_ha"] == 12.34
     assert product["flood_event_ha"] is None
+    assert product["suggested_target_minutes"] == 240
 
-    # P0 short publish: draft -> published, no pending_qc required.
+    # Draft cannot be published, including by a duty officer who otherwise may publish.
+    blocked = client.post(f"/api/v1/products/{product['id']}/publish", json={}, headers=duty)
+    assert blocked.status_code == 409
+    assert blocked.json()["error"]["code"] == "invalid_transition"
+    blocked_admin = client.post(f"/api/v1/products/{product['id']}/publish", json={}, headers=admin)
+    assert blocked_admin.status_code == 409
+    assert blocked_admin.json()["error"]["code"] == "invalid_transition"
+
+    submitted = client.post(f"/api/v1/products/{product['id']}/submit", json={}, headers=duty)
+    assert submitted.status_code == 200
+    assert submitted.json()["data"]["status"] == "pending_qc"
     published = client.post(f"/api/v1/products/{product['id']}/publish", json={}, headers=duty)
     assert published.status_code == 200, published.text
     assert published.json()["data"]["status"] == "published"
@@ -58,7 +69,7 @@ def test_duty_officer_can_short_publish_and_qc_but_not_withdraw(client, db):
     assert ok.status_code == 200, ok.text
     assert ok.json()["data"]["status"] == "withdrawn"
 
-    # P1 QC path still works for duty: new draft -> submit -> reject (reason required) -> submit -> publish
+    # QC reject returns to draft. It is not a withdraw.
     other = _draft(client, db, duty, title="待质检")
     submitted = client.post(f"/api/v1/products/{other['id']}/submit", json={}, headers=duty)
     assert submitted.status_code == 200
@@ -89,6 +100,7 @@ def test_readonly_sees_only_published(client, db):
     assert all(item["status"] == "published" for item in listed.json()["data"])
     assert draft["id"] not in {item["id"] for item in listed.json()["data"]}
 
+    client.post(f"/api/v1/products/{draft['id']}/submit", json={}, headers=duty)
     client.post(f"/api/v1/products/{draft['id']}/publish", json={}, headers=duty)
     visible = client.get(f"/api/v1/products/{draft['id']}", headers=ro)
     assert visible.status_code == 200
@@ -106,6 +118,7 @@ def test_withdrawn_requires_new_version_and_re_qc(client, db):
     duty = duty_headers(client)
     admin = admin_headers(client)
     product = _draft(client, db, duty)
+    client.post(f"/api/v1/products/{product['id']}/submit", json={}, headers=duty)
     client.post(f"/api/v1/products/{product['id']}/publish", json={}, headers=duty)
     # cannot edit published in place
     patch = client.patch(
@@ -130,9 +143,12 @@ def test_withdrawn_requires_new_version_and_re_qc(client, db):
     assert clone["status"] == "draft"
     assert clone["version"] == product["version"] + 1
     assert clone["re_qc_required"] is True
-    # short publish is blocked; must re-QC
+    # A new version is a draft. Publishing it in place is rejected; QC is required again.
     blocked = client.post(f"/api/v1/products/{clone['id']}/publish", json={}, headers=duty)
     assert blocked.status_code == 409
+    assert blocked.json()["error"]["code"] == "invalid_transition"
+    blocked_admin = client.post(f"/api/v1/products/{clone['id']}/publish", json={}, headers=admin)
+    assert blocked_admin.status_code == 409
     client.post(f"/api/v1/products/{clone['id']}/submit", json={}, headers=duty)
     published = client.post(f"/api/v1/products/{clone['id']}/publish", json={}, headers=duty)
     assert published.status_code == 200

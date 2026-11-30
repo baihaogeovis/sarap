@@ -53,7 +53,7 @@ def validate_area_config(
 ) -> dict[str, Any]:
     """Return a normalized config. Block auto flood-event publish without a published baseline.
 
-    Quasi-extent tasks and P0 short publish are never blocked here.
+    Quasi-extent tasks stay allowed. This check does not publish a product or skip QC.
     """
     cfg = dict(config or {})
     # Normalize SLA naming: suggested target, not a contractual SLA.
@@ -73,7 +73,7 @@ def validate_area_config(
         raise APIError(
             400,
             "baseline_required",
-            "缺已发布常年水体本底时不允许启用自动本次淹没发布；准范围任务与最短发布不受影响",
+            "缺已发布常年水体本底时不允许启用自动本次淹没发布；准范围任务不受影响",
         )
     return cfg
 

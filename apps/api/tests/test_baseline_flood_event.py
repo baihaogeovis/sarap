@@ -347,6 +347,7 @@ def test_published_flood_product_defaults_to_inundation(client, db):
     )
     assert preview_hidden.json()["data"]["empty"] is True
 
+    assert client.post(f"/api/v1/products/{product_id}/submit", json={}, headers=duty).status_code == 200
     assert client.post(f"/api/v1/products/{product_id}/publish", json={}, headers=duty).status_code == 200
 
     mapped = client.get(
@@ -433,6 +434,7 @@ def test_published_flood_product_defaults_to_inundation(client, db):
     bare_id = bare.json()["data"]["id"]
     assert bare.json()["data"]["flood_event_status"] == "baseline_missing"
     assert bare.json()["data"]["flood_event_ha"] is None
+    assert client.post(f"/api/v1/products/{bare_id}/submit", json={}, headers=duty).status_code == 200
     assert client.post(f"/api/v1/products/{bare_id}/publish", json={}, headers=duty).status_code == 200
 
     # The default is the latest published product. Publishing extracted water
