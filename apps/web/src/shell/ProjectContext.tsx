@@ -9,6 +9,7 @@ type ProjectState = {
   areas: Area[];
   setProjectId: (id: string) => void;
   reload: () => void;
+  refreshAreas: () => void;
 };
 
 const Ctx = createContext<ProjectState | null>(null);
@@ -19,6 +20,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
   const [projects, setProjects] = useState<Project[]>([]);
   const [areas, setAreas] = useState<Area[]>([]);
   const [projectId, setProjectId] = useState<string>(localStorage.getItem(KEY) ?? "");
+  const [areaTick, setAreaTick] = useState(0);
 
   const reload = () => {
     if (!user) return;
@@ -41,7 +43,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
       return;
     }
     api.areas(projectId).then(setAreas).catch(() => setAreas([]));
-  }, [projectId]);
+  }, [projectId, areaTick]);
 
   const value = useMemo<ProjectState>(
     () => ({
@@ -50,6 +52,7 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
       areas,
       setProjectId,
       reload,
+      refreshAreas: () => setAreaTick((value) => value + 1),
     }),
     [projects, projectId, areas],
   );

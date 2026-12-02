@@ -1,7 +1,9 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
+import type Map from "ol/Map";
 import { api, apiBase, type BriefingDocument, type MapLayerKind, type MapRasterLayer } from "../../api/client";
 import { MapView, type RasterSpec } from "../map/MapView";
 import { COLORS, collectionCenter, type FeatureCollection, type LayerSpec } from "../map/layers";
+import { formatArea, formatShanghai } from "../../ui/format";
 
 function colorFor(kind: MapLayerKind): string {
   if (kind === "event") return COLORS.event;
@@ -14,11 +16,6 @@ function colorFor(kind: MapLayerKind): string {
   return COLORS.other;
 }
 
-function formatHa(value: number | null | undefined): string {
-  if (value == null || Number.isNaN(Number(value))) return "—";
-  return `${value} ha`;
-}
-
 function rasterBounds(raster: MapRasterLayer): [number, number, number, number] | null {
   const [minx, miny, maxx, maxy] = raster.bounds ?? [];
   if (![minx, miny, maxx, maxy].every((value) => Number.isFinite(value))) return null;
@@ -26,8 +23,17 @@ function rasterBounds(raster: MapRasterLayer): [number, number, number, number] 
   return [minx, miny, maxx, maxy];
 }
 
-export function BriefingSheet({ document }: { document: BriefingDocument }) {
-  const [downloadError, setDownloadError] = useState("");
+export function BriefingSheet({
+  document,
+  title,
+  conclusion,
+  onMap,
+}: {
+  document: BriefingDocument;
+  title?: string;
+  conclusion?: string;
+  onMap?: (map: Map | null) => void;
+}) {
   const rasterKinds = useMemo(() => new Set((document.rasters ?? []).map((raster) => raster.kind)), [document]);
   const rasters = useMemo<RasterSpec[]>(() => {
     return (document.rasters ?? []).flatMap((raster) => {
@@ -58,12 +64,15 @@ export function BriefingSheet({ document }: { document: BriefingDocument }) {
       });
     }
     for (const layer of document.layers) {
+      if (layer.kind === "cropland" && !layer.geojson?.features?.length) continue;
       if (rasterKinds.has(layer.kind) && (layer.kind === "water" || layer.kind === "event" || layer.kind === "baseline")) {
         continue;
       }
+      const flood = document.flood_event_status === "computed";
+      const layerTitle = !flood && layer.title.includes("本次淹没") ? "提取水体（未扣本底）" : layer.title;
       specs.push({
         id: `${layer.layer_key}:${layer.kind}`,
-        title: layer.title,
+        title: layerTitle,
         kind: layer.kind,
         color: colorFor(layer.kind),
         visible: true,
@@ -78,103 +87,64 @@ export function BriefingSheet({ document }: { document: BriefingDocument }) {
   const center = useMemo<[number, number]>(() => {
     const raster = (document.rasters ?? []).map(rasterBounds).find((bounds) => bounds != null);
     if (raster) return [(raster[0] + raster[2]) / 2, (raster[1] + raster[3]) / 2];
-    const focus =
-      document.layers.find((layer) => layer.kind === "event" || layer.kind === "water") ?? document.layers[0];
+    const focus = document.layers.find((layer) => layer.kind === "event" || layer.kind === "water") ?? document.layers[0];
     return (
       collectionCenter((focus?.geojson ?? null) as FeatureCollection | null) ??
       collectionCenter((document.area.aoi ?? null) as FeatureCollection | null) ??
-      [0, 20]
+      [116.4, 39.9]
     );
   }, [document]);
 
   const stats = document.stats;
   const fitToken = `${document.product?.id ?? "empty"}:${layers.map((layer) => layer.id).join(",")}:${rasters.map((raster) => raster.id).join(",")}`;
+  const acquired = document.product?.acquisition_start
+    ? formatShanghai(document.product.acquisition_start, { year: "numeric", month: "2-digit", day: "2-digit" })
+    : "";
 
   return (
-    <article className="briefing-sheet">
+    <article className="brief-sheet">
       <p className="sheet-kicker">SARAP · 应急简报</p>
-      <h3>{document.title}</h3>
+      <h3>{title || document.title}</h3>
       <p className="sheet-meta">
-        {document.area.name || "未选区域"}
-        {document.area.analysis_crs ? ` · 分析坐标系 ${document.area.analysis_crs}` : ""}
-        {document.product ? ` · ${document.product.title} · v${document.product.version}` : ""}
-        {document.product?.acquisition_start ? ` · 成像 ${document.product.acquisition_start}` : ""}
+        项目 {document.area.name || "未选区域"}
+        {document.area.analysis_crs ? ` · ${document.area.analysis_crs}` : ""}
+        {acquired ? ` · 时相 ${acquired}` : ""}
+        {document.product ? ` · 产品 v${document.product.version}（${document.product.status === "published" ? "已发布" : document.product.status}）` : ""}
         {document.basis_label ? ` · ${document.basis_label}` : ""}
-        {document.product?.baseline_version ? ` · 本底 ${document.product.baseline_version}` : ""}
       </p>
       <MapView
+        bare
+        compact
         layers={layers}
         rasters={rasters}
         center={center}
         zoom={15}
         fitToken={fitToken}
-        compact
-        notice={document.empty ? document.notice : ""}
+        onMap={onMap}
+        identifyEnabled={false}
         sampleAt={
           document.product
             ? async (lon, lat) => {
                 const found = await api.identify(document.product?.id || "", lon, lat);
-                return found.hits.map((hit) => hit.title);
+                return found.hits.map((item) => item.title);
               }
             : undefined
         }
       />
-      <div className="sheet-stats">
-        <div>
-          <span>{stats.inundation_label || "范围面积"}</span>
-          <strong>{formatHa(stats.inundation_ha)}</strong>
-        </div>
-        {document.flood_event_status === "computed" && (
-          <div>
-            <span>当期水体</span>
-            <strong>{formatHa(stats.water_current_ha)}</strong>
-          </div>
-        )}
-        {stats.impact_configured && (
-          <>
-            <div>
-              <span>受影响道路</span>
-              <strong>
-                {stats.affected_road_count ?? 0} 条 / {stats.affected_road_length_m ?? 0} m
-              </strong>
-            </div>
-            <div>
-              <span>受影响居民点</span>
-              <strong>
-                {stats.affected_settlement_count ?? 0} 个 / {formatHa(stats.affected_settlement_area_ha)}
-              </strong>
-            </div>
-            <div>
-              <span>受影响行政区</span>
-              <strong>
-                {stats.affected_admin_count ?? 0} 个 / {formatHa(stats.affected_admin_area_ha)}
-              </strong>
-            </div>
-          </>
-        )}
-      </div>
-      <div className="briefing-conclusion">
+      {document.empty && <p className="sheet-note">{document.notice}</p>}
+      {stats.inundation_label && (
+        <p className="sheet-note">
+          {stats.inundation_label} {formatArea(stats.inundation_ha)}
+          {document.flood_event_status === "computed" ? ` · 当期水体 ${formatArea(stats.water_current_ha)}` : ""}
+        </p>
+      )}
+      <div className="sheet-conclusion">
         <strong>结论</strong>
-        <p>{document.conclusion}</p>
+        <p>{conclusion ?? document.conclusion}</p>
       </div>
-      {document.omitted_product_ids.length > 0 && (
-        <p className="sheet-note">有引用产品未发布或已撤回，未画入本简报。</p>
-      )}
+      {document.omitted_product_ids.length > 0 && <p className="sheet-note">有引用产品未发布或已撤回，未画入本简报。</p>}
       <p className="sheet-note">{document.source_note}</p>
-      {document.geopdf_path && (
-        <button
-          className="btn"
-          type="button"
-          onClick={() => {
-            setDownloadError("");
-            api.download(document.geopdf_path || "", "emergency-map.pdf").catch(() => setDownloadError("GeoPDF 下载失败"));
-          }}
-        >
-          下载 GeoPDF
-        </button>
-      )}
-      {downloadError && <p className="error">{downloadError}</p>}
-      <ul className="sheet-notes">
+      <ul className="sheet-note">
         {document.footnotes.map((line) => (
           <li key={line}>{line}</li>
         ))}

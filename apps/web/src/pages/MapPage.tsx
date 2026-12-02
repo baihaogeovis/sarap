@@ -1,54 +1,33 @@
-import { useEffect, useMemo, useState } from "react";
-import { api, apiBase, type Area, type MapPayload, type MapRasterLayer } from "../api/client";
-import { MapView, type RasterSpec } from "../features/map/MapView";
-import { COLORS, collectionCenter, type FeatureCollection, type LayerSpec } from "../features/map/layers";
-import type { ImpactSummary } from "../api/client";
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useSearchParams } from "react-router-dom";
+import { api, type ImpactSummary } from "../api/client";
+import { useAuth } from "../auth/AuthContext";
+import { MapView } from "../features/map/MapView";
+import { collectionCenter, type FeatureCollection } from "../features/map/layers";
+import { aoiSpec, rasterSpecs, vectorSpecs } from "../features/map/specs";
+import { usePublishedMap } from "../features/map/usePublishedMap";
 import { listScenes } from "../scenes/registry";
-import "../scenes/flood";
 import { useProject } from "../shell/ProjectContext";
-
-function geographicCenter(area: Area | undefined): [number, number] | null {
-  const bbox = area?.bbox_json;
-  if (!bbox) return null;
-  if (Math.abs(bbox.minx) > 180 || Math.abs(bbox.maxx) > 180) return null;
-  if (Math.abs(bbox.miny) > 90 || Math.abs(bbox.maxy) > 90) return null;
-  return [(bbox.minx + bbox.maxx) / 2, (bbox.miny + bbox.maxy) / 2];
-}
-
-function colorFor(kind: LayerSpec["kind"]): string {
-  if (kind === "event") return COLORS.event;
-  if (kind === "baseline") return COLORS.baseline;
-  if (kind === "qc") return COLORS.qc;
-  if (kind === "admin") return COLORS.admin;
-  if (kind === "road") return COLORS.road;
-  if (kind === "settlement") return COLORS.settlement;
-  if (kind === "cropland") return COLORS.cropland;
-  if (kind === "water") return COLORS.water;
-  return COLORS.other;
-}
-
-function rasterBounds(raster: MapRasterLayer): [number, number, number, number] | null {
-  const [minx, miny, maxx, maxy] = raster.bounds ?? [];
-  if (![minx, miny, maxx, maxy].every((value) => Number.isFinite(value))) return null;
-  if (Math.abs(minx) > 180 || Math.abs(maxx) > 180 || Math.abs(miny) > 90 || Math.abs(maxy) > 90) return null;
-  return [minx, miny, maxx, maxy];
-}
-
-function formatHa(value: number | null | undefined): string {
-  if (value == null || Number.isNaN(value)) return "—";
-  return `${value} ha`;
-}
+import { areaReadout, formatMonthDay } from "../ui/format";
 
 export function MapPage() {
   const { project, areas } = useProject();
+  const { isReadonly } = useAuth();
   const registered = listScenes();
+  const [params, setParams] = useSearchParams();
+  const present = params.get("present") === "1";
   const [sceneCode, setSceneCode] = useState(registered[0]?.code ?? "");
   const [areaId, setAreaId] = useState("");
-  const [productId, setProductId] = useState("");
+  const [idA, setIdA] = useState("");
+  const [idB, setIdB] = useState("");
+  const [focus, setFocus] = useState<"a" | "b">("b");
+  const [swipe, setSwipe] = useState(false);
+  const [ratio, setRatio] = useState(0.5);
+  const [queryOn, setQueryOn] = useState(false);
+  const [baseMap, setBaseMap] = useState(true);
   const [hidden, setHidden] = useState<Record<string, boolean>>({});
-  const [payload, setPayload] = useState<MapPayload | null>(null);
-  const [phase, setPhase] = useState<"loading" | "ready" | "error">("loading");
-  const [error, setError] = useState("");
+  const [hit, setHit] = useState<Record<string, unknown> | null>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!areas.length) {
@@ -59,270 +38,362 @@ export function MapPage() {
     setAreaId((areas.find((area) => area.is_pilot) ?? areas[0]).id);
   }, [areas, areaId]);
 
-  useEffect(() => {
-    if (!project || !areaId) {
-      setPayload(null);
-      setPhase(areas.length ? "loading" : "ready");
-      return;
-    }
-    let cancelled = false;
-    setPhase("loading");
-    setError("");
-    api
-      .mapLayers(areaId, project.id, sceneCode || undefined)
-      .then((next) => {
-        if (cancelled) return;
-        setPayload(next);
-        setPhase("ready");
-      })
-      .catch((err: Error) => {
-        if (cancelled) return;
-        setPayload(null);
-        setError(err.message || "地图产品加载失败");
-        setPhase("error");
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [project, areaId, sceneCode, areas.length]);
+  const map = usePublishedMap(areaId, project?.id, sceneCode);
+  const products = map.payload?.products ?? [];
 
   useEffect(() => {
-    const ids = payload?.products.map((product) => product.id) ?? [];
+    const sorted = [...(map.payload?.products ?? [])].sort((left, right) =>
+      String(left.acquisition_start ?? "").localeCompare(String(right.acquisition_start ?? "")),
+    );
+    const ids = sorted.map((product) => product.id);
     if (!ids.length) {
-      setProductId("");
+      setIdA("");
+      setIdB("");
       return;
     }
-    if (!ids.includes(productId)) setProductId(ids[0]);
-  }, [payload, productId]);
+    setIdA((current) => (ids.includes(current) ? current : ids[0]));
+    setIdB((current) => (ids.includes(current) ? current : ids[ids.length - 1]));
+  }, [map.payload]);
 
-  const area = areas.find((item) => item.id === areaId);
-  const product = payload?.products.find((item) => item.id === productId) ?? null;
-  const analysisCrs = payload?.area.analysis_crs || area?.analysis_crs || "";
+  useEffect(() => {
+    if (!present) return;
+    if (idA && idB && idA !== idB) setSwipe(true);
+  }, [present, idA, idB]);
 
-  const rasterKinds = useMemo(() => new Set((product?.rasters ?? []).map((raster) => raster.kind)), [product]);
+  const productA = products.find((product) => product.id === idA) ?? null;
+  const productB = products.find((product) => product.id === idB) ?? null;
+  const focused = swipe ? productB : focus === "a" ? productA : productB;
 
-  const rasters = useMemo<RasterSpec[]>(() => {
-    return (product?.rasters ?? []).flatMap((raster) => {
-      const bounds = rasterBounds(raster);
-      if (!bounds) return [];
-      const id = `${product?.id}:raster:${raster.layer_key}`;
-      return [
-        {
-          id,
-          title: raster.title,
-          visible: hidden[id] !== true,
-          url: `${apiBase()}${raster.tile_template}`,
-          bounds,
-        },
-      ];
-    });
-  }, [product, hidden]);
+  const rasterKinds = useMemo(() => {
+    const kinds = new Set<string>();
+    for (const raster of focused?.rasters ?? []) kinds.add(raster.kind);
+    return kinds;
+  }, [focused]);
 
-  const layers = useMemo<LayerSpec[]>(() => {
-    const specs: LayerSpec[] = [];
-    const aoi = payload?.area.aoi;
-    if (aoi?.features?.length) {
-      specs.push({
-        id: "area-aoi",
-        title: "区域范围",
-        kind: "other",
-        color: COLORS.other,
-        visible: hidden["area-aoi"] !== true,
-        fill: false,
-        geojson: aoi as FeatureCollection,
-      });
+  const built = useMemo(() => {
+    const outline = aoiSpec(map.payload, hidden);
+    if (swipe && productA && productB) {
+      const rightVectors = vectorSpecs(productB, hidden, rasterKinds);
+      const rightRasters = rasterSpecs(productB, hidden);
+      const clip = [...rightVectors, ...rightRasters]
+        .filter((layer) => layer.id.includes(":water") || layer.id.includes(":event") || layer.id.includes(":baseline") || layer.id.includes(":raster:"))
+        .map((layer) => layer.id);
+      return {
+        layers: [...(outline ? [outline] : []), ...vectorSpecs(productA, hidden, rasterKinds), ...rightVectors],
+        rasters: [...rasterSpecs(productA, hidden), ...rightRasters],
+        clip,
+      };
     }
-    for (const layer of product?.layers ?? []) {
-      if (rasterKinds.has(layer.kind) && (layer.kind === "water" || layer.kind === "event" || layer.kind === "baseline")) {
-        continue;
-      }
-      const id = `${product?.id}:${layer.layer_key}:${layer.kind}`;
-      specs.push({
-        id,
-        title: layer.title,
-        kind: layer.kind,
-        color: colorFor(layer.kind),
-        visible: hidden[id] !== true,
-        fill: layer.fill !== false && layer.kind !== "admin" && layer.kind !== "road",
-        strokeWidth: layer.kind === "road" ? 3 : layer.kind === "admin" ? 2 : undefined,
-        geojson: layer.geojson as FeatureCollection,
-      });
-    }
-    return specs;
-  }, [payload, product, hidden, rasterKinds]);
+    const vectors = vectorSpecs(focused, hidden, rasterKinds);
+    return {
+      layers: [...(outline ? [outline] : []), ...vectors],
+      rasters: rasterSpecs(focused, hidden),
+      clip: [] as string[],
+    };
+  }, [swipe, productA, productB, focused, hidden, rasterKinds, map.payload]);
 
   const center = useMemo<[number, number]>(() => {
-    return (
-      collectionCenter((payload?.area.aoi ?? null) as FeatureCollection | null) ??
-      geographicCenter(area) ?? [0, 20]
-    );
-  }, [payload, area]);
+    return collectionCenter((map.payload?.area.aoi ?? null) as FeatureCollection | null) ?? [116.4, 39.9];
+  }, [map.payload]);
 
-  let notice = "";
-  if (!project) notice = "正在读取项目…";
-  else if (!areas.length && phase !== "loading") notice = "当前项目还没有区域。";
-  else if (phase === "loading") notice = "正在读取已发布产品…";
-  else if (phase === "error") notice = error;
-  else if (!payload?.products.length) notice = "该区域没有已发布产品。默认一张图只显示已发布范围。";
-  else if (product && product.layers.length === 0 && (product.rasters ?? []).length === 0) {
-    notice = "这份已发布产品没有可显示的范围图层。";
+  const notice = !project
+    ? "正在读取项目…"
+    : !areas.length && map.phase !== "loading"
+      ? "当前项目还没有区域。"
+      : map.phase === "loading"
+        ? "正在读取已发布产品…"
+        : map.phase === "error"
+          ? map.error
+          : !products.length
+            ? "该区域没有已发布产品。默认一张图只显示已发布范围，已撤回的不出现。"
+            : "";
+
+  const readout = focused ? areaReadout(focused) : null;
+  const labelA = formatMonthDay(productA?.acquisition_start) || "时相 A";
+  const labelB = formatMonthDay(productB?.acquisition_start) || "时相 B";
+  const compareTitle = readout?.hasBaseline ? "已发布淹没范围" : "已发布提取水体";
+
+  function toggle(id: string, visible: boolean) {
+    setHidden((current) => ({ ...current, [id]: visible }));
   }
 
-  const fitToken = `${areaId}:${productId}:${layers.map((layer) => layer.id).join(",")}:${rasters.map((raster) => raster.id).join(",")}`;
-
-  return (
-    <>
-      <p className="page-lead">
-        一张图显示所选区域，以及该区域已发布的洪水产品。有栅格时，淹没、提取水体和本底按分析网格铺成瓦片，放大后仍对齐 10 m 像元。没有栅格的旧产品继续画矢量。草稿、待质检和已撤回不出现在默认图上。不展示水深。
-      </p>
-      <div className="btn-row" style={{ marginBottom: 12 }}>
-        <label className="hint">
-          区域{" "}
-          <select value={areaId} onChange={(event) => setAreaId(event.target.value)}>
-            {areas.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="hint">
-          场景{" "}
-          <select value={sceneCode} onChange={(event) => setSceneCode(event.target.value)}>
-            {registered.map((scene) => (
-              <option key={scene.code} value={scene.code}>
-                {scene.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="hint">
-          已发布产品{" "}
-          <select value={productId} onChange={(event) => setProductId(event.target.value)}>
-            {payload?.products.length ? (
-              payload.products.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.title} · v{item.version}
-                </option>
-              ))
-            ) : (
-              <option value="">无</option>
-            )}
-          </select>
-        </label>
-        {analysisCrs && <span className="hint">分析坐标系 {analysisCrs}</span>}
-        {rasters.map((raster) => (
-          <label key={raster.id} className="hint">
-            <input
-              type="checkbox"
-              checked={raster.visible}
-              onChange={() => setHidden((curr) => ({ ...curr, [raster.id]: raster.visible }))}
-            />{" "}
-            {raster.title}
-          </label>
-        ))}
-        {layers.map((layer) => (
-          <label key={layer.id} className="hint">
-            <input
-              type="checkbox"
-              checked={layer.visible}
-              onChange={() => setHidden((curr) => ({ ...curr, [layer.id]: layer.visible }))}
-            />{" "}
-            {layer.title}
-          </label>
-        ))}
-      </div>
-      <div className="map-layout">
-        <MapView
-          layers={layers}
-          rasters={rasters}
-          center={center}
-          fitToken={fitToken}
-          notice={notice}
-          sampleAt={
-            product
-              ? async (lon, lat) => {
-                  const found = await api.identify(product.id, lon, lat);
-                  return found.hits.map((hit) => hit.title);
-                }
-              : undefined
-          }
-        />
-        <ImpactCard product={product} />
-      </div>
-    </>
-  );
-}
-
-function ImpactCard({ product }: { product: { id?: string; title: string; flood_event_status: string; baseline_version?: string; flood_event_ha?: number | null; extracted_water_ha?: number | null; water_current_ha?: number | null; impact?: ImpactSummary; impact_including_lowconf?: ImpactSummary; geopdf_path?: string | null } | null }) {
-  const [pdfError, setPdfError] = useState("");
-  if (!product) {
-    return (
-      <aside className="card stats-card">
-        <h3>应急图</h3>
-        <p className="hint">没有已发布产品。这里不显示淹没面积，也不编造影响对象。</p>
-      </aside>
-    );
+  function setPresent(on: boolean) {
+    const next = new URLSearchParams(params);
+    if (on) {
+      next.set("present", "1");
+      if (productA && productB && productA.id !== productB.id) setSwipe(true);
+    } else {
+      next.delete("present");
+    }
+    setParams(next, { replace: true });
   }
-  const impact = product.impact;
-  const low = product.impact_including_lowconf;
-  const inundationLabel = product.flood_event_status === "computed" ? "本次淹没" : "提取水体（未扣本底）";
-  const inundation = product.flood_event_status === "computed" ? product.flood_event_ha : product.extracted_water_ha ?? product.water_current_ha;
-  const extraSettlements =
-    impact?.impact_configured && low?.impact_configured
-      ? (low.affected_settlement_count ?? 0) - (impact.affected_settlement_count ?? 0)
-      : 0;
+
+  function dragSwipe(event: ReactPointerEvent) {
+    const bounds = stageRef.current?.getBoundingClientRect();
+    if (!bounds) return;
+    const apply = (clientX: number) => {
+      const next = (clientX - bounds.left) / bounds.width;
+      setRatio(Math.min(0.92, Math.max(0.08, next)));
+    };
+    apply(event.clientX);
+    const move = (ev: PointerEvent) => apply(ev.clientX);
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  }
+
+  const sampleAt =
+    queryOn && focused
+      ? async (lon: number, lat: number) => {
+          const found = await api.identify(focused.id, lon, lat);
+          return found.hits.map((item) => (readout?.hasBaseline ? item.title : item.title.replace("本次淹没", "提取水体")));
+        }
+      : undefined;
+
   return (
-    <aside className="card stats-card">
-      <h3>应急图</h3>
-      <p className="hint">{product.title}</p>
-      <div className="stat-row">
-        <span>{inundationLabel}</span>
-        <strong>{formatHa(inundation)}</strong>
-      </div>
-      {product.flood_event_status === "computed" && (
-        <>
-          <div className="stat-row">
-            <span>当期水体</span>
-            <strong>{formatHa(product.water_current_ha)}</strong>
+    <div className="stage" ref={stageRef}>
+      <MapView
+        bare
+        layers={built.layers}
+        rasters={built.rasters}
+        center={center}
+        baseMap={baseMap}
+        swipe={swipe}
+        swipeRatio={ratio}
+        clipLayerIds={built.clip}
+        identifyEnabled={queryOn}
+        sampleAt={sampleAt}
+        onIdentify={setHit}
+        fitToken={`${areaId}:${focused?.id ?? ""}:${swipe}:${built.layers.map((layer) => layer.id).join(",")}`}
+      />
+      {present ? (
+        <header className="present-bar">
+          <div>
+            <h1 className="present-title">
+              {map.payload?.area.name ?? "区域"} · {compareTitle}
+            </h1>
+            <p className="present-sub">
+              {project?.name} · 时相对比 {labelA} / {labelB} · 会商投屏
+            </p>
           </div>
-          {product.baseline_version && (
-            <div className="stat-row">
-              <span>本底版本</span>
-              <strong>{product.baseline_version}</strong>
+          <button className="btn ghost" type="button" onClick={() => setPresent(false)}>
+            退出投屏
+          </button>
+        </header>
+      ) : (
+        <>
+          <aside className="panel float layer-card">
+            <h3>图层</h3>
+            <p className="hint">只显示已发布成果。未发布或已撤回的产品默认不出现在此。</p>
+            <label className="check">
+              <input type="checkbox" checked={baseMap} onChange={(event) => setBaseMap(event.target.checked)} />
+              <span>底图 · 电子地图</span>
+            </label>
+            <div className="field">
+              <label>区域</label>
+              <select value={areaId} onChange={(event) => setAreaId(event.target.value)}>
+                {areas.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name}
+                  </option>
+                ))}
+              </select>
             </div>
+            <div className="field">
+              <label>场景</label>
+              <select value={sceneCode} onChange={(event) => setSceneCode(event.target.value)}>
+                {registered.map((scene) => (
+                  <option key={scene.code} value={scene.code}>
+                    {scene.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            {built.layers
+              .filter((layer) => layer.id !== "area-aoi")
+              .map((layer) => (
+                <label key={layer.id} className="check">
+                  <input type="checkbox" checked={layer.visible} onChange={() => toggle(layer.id, layer.visible)} />
+                  <span>{layer.title}</span>
+                </label>
+              ))}
+            {built.rasters.map((raster) => (
+              <label key={raster.id} className="check">
+                <input type="checkbox" checked={raster.visible} onChange={() => toggle(raster.id, raster.visible)} />
+                <span>{raster.title}</span>
+              </label>
+            ))}
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={hidden["area-aoi"] !== true}
+                onChange={() => toggle("area-aoi", hidden["area-aoi"] !== true)}
+              />
+              <span>试点区范围</span>
+            </label>
+            {swipe && (
+              <p className="hint mt8">
+                卷帘对比已开启：左侧 {labelA} 时相，右侧 {labelB} 时相。
+              </p>
+            )}
+            {map.payload?.area.analysis_crs && <p className="hint">分析坐标系 {map.payload.area.analysis_crs}</p>}
+          </aside>
+          <div className="map-tools">
+            <div className={`seg ${!swipe && focus === "a" ? "on" : ""}`} onClick={() => { setFocus("a"); setSwipe(false); }}>
+              时相 A
+              <select
+                value={idA}
+                onClick={(event) => event.stopPropagation()}
+                onChange={(event) => {
+                  setIdA(event.target.value);
+                  setFocus("a");
+                  setSwipe(false);
+                }}
+              >
+                {products.map((product) => (
+                  <option key={product.id} value={product.id}>
+                    {formatMonthDay(product.acquisition_start) || product.title}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className={`seg ${!swipe && focus === "b" ? "on" : ""}`} onClick={() => { setFocus("b"); setSwipe(false); }}>
+              时相 B
+              <select
+                value={idB}
+                onClick={(event) => event.stopPropagation()}
+                onChange={(event) => {
+                  setIdB(event.target.value);
+                  setFocus("b");
+                  setSwipe(false);
+                }}
+              >
+                {products.map((product) => (
+                  <option key={product.id} value={product.id}>
+                    {formatMonthDay(product.acquisition_start) || product.title}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <button className={`seg ${swipe ? "accent" : ""}`} type="button" onClick={() => setSwipe((value) => !value)}>
+              卷帘对比
+            </button>
+            <button className={`seg ${queryOn ? "on" : ""}`} type="button" onClick={() => { setQueryOn((value) => !value); setHit(null); }}>
+              点选查询
+            </button>
+            <button className="seg" type="button" onClick={() => setPresent(true)}>
+              会商投屏
+            </button>
+          </div>
+          {queryOn && hit && focused && (
+            <aside className="panel float identify-card">
+              <h3>点选查询</h3>
+              <div className="id-row">
+                <span>图层</span>
+                <strong>{focused.title}</strong>
+              </div>
+              <div className="id-row">
+                <span>类型</span>
+                <strong>{String(hit["范围"] ?? readout?.primaryLabel ?? "提取水体")}</strong>
+              </div>
+              <div className="id-row">
+                <span>时相</span>
+                <strong>{formatMonthDay(focused.acquisition_start) || "—"}</strong>
+              </div>
+              <div className="id-row">
+                <span>版本</span>
+                <strong>已发布 v{focused.version}</strong>
+              </div>
+              <div className="id-row">
+                <span>面积</span>
+                <strong>{readout?.primary ?? "—"}</strong>
+              </div>
+              {focused.s1_product_id && (
+                <div className="id-row">
+                  <span>Sentinel-1</span>
+                  <strong>{focused.s1_product_id}</strong>
+                </div>
+              )}
+              <p className="hint mt8">不展示水深。{isReadonly ? "只读角色仅可查看已发布字段。" : ""}</p>
+            </aside>
           )}
         </>
       )}
-      {impact?.impact_configured ? (
+      {swipe && (
         <>
-          <div className="stat-row">
+          <span className="phase-pill" style={{ left: "22%" }}>
+            {labelA} 时相
+          </span>
+          <span className="phase-pill" style={{ left: "62%" }}>
+            {labelB} 时相
+          </span>
+          <div className="swipe-line" style={{ left: `${ratio * 100}%` }} />
+          <button className="swipe-handle" style={{ left: `${ratio * 100}%` }} type="button" aria-label="拖动卷帘" onPointerDown={dragSwipe}>
+            <i className="chev left" />
+            <i className="chev right" />
+          </button>
+        </>
+      )}
+      {notice && <div className="map-empty">{notice}</div>}
+      <div className={`legend float ${present ? "lg" : ""}`}>
+        <div className="legend-row">
+          <i className="swatch" /> 河道
+        </div>
+        {readout?.hasBaseline ? (
+          <>
+            <div className="legend-row">
+              <i className="swatch baseline" /> 本底水
+            </div>
+            <div className="legend-row">
+              <i className="swatch hatch" /> 本次淹没
+            </div>
+          </>
+        ) : (
+          <div className="legend-row">
+            <i className="swatch hatch" /> 已发布提取水体
+          </div>
+        )}
+        {present && <p className="hint mt8">无水深 · 仅已发布成果</p>}
+      </div>
+      {focused && !present && <ImpactNote product={focused} />}
+    </div>
+  );
+}
+
+function ImpactNote({
+  product,
+}: {
+  product: {
+    flood_event_status: string;
+    impact?: ImpactSummary;
+    geopdf_path?: string | null;
+  };
+}) {
+  const impact = product.impact;
+  const [pdfError, setPdfError] = useState("");
+  if (!impact?.impact_configured && !product.geopdf_path) return null;
+  return (
+    <aside className="panel float" style={{ left: 16, bottom: 16, width: 260, top: "auto" }}>
+      {impact?.impact_configured && (
+        <>
+          <div className="stat-line">
             <span>受影响道路</span>
             <strong>
               {impact.affected_road_count ?? 0} 条 / {impact.affected_road_length_m ?? 0} m
             </strong>
           </div>
-          <div className="stat-row">
+          <div className="stat-line">
             <span>受影响居民点</span>
-            <strong>
-              {impact.affected_settlement_count ?? 0} 个 / {formatHa(impact.affected_settlement_area_ha)}
-            </strong>
+            <strong>{impact.affected_settlement_count ?? 0} 个</strong>
           </div>
-          <div className="stat-row">
-            <span>受影响行政区</span>
-            <strong>
-              {impact.affected_admin_count ?? 0} 个 / {formatHa(impact.affected_admin_area_ha)}
-            </strong>
-          </div>
-          {extraSettlements > 0 && <p className="hint">含低置信范围时另有居民点 {extraSettlements} 个。</p>}
         </>
-      ) : (
-        <p className="hint">这份产品没有道路、居民点或行政区交叉统计。</p>
       )}
-      <p className="hint">统计基于雷达提取范围，建成区可能低估，不含水深和人口。分析用区域坐标系，地图瓦片只用于展示。</p>
-      {product.geopdf_path ? (
+      {product.geopdf_path && (
         <button
-          className="btn"
+          className="btn sm mt8"
           type="button"
           onClick={() => {
             setPdfError("");
@@ -331,10 +402,9 @@ function ImpactCard({ product }: { product: { id?: string; title: string; flood_
         >
           下载 GeoPDF
         </button>
-      ) : (
-        <p className="hint">这份已发布产品没有 GeoPDF。</p>
       )}
       {pdfError && <p className="error">{pdfError}</p>}
+      <p className="hint mt8">统计基于雷达提取范围，不含水深。分析用区域坐标系。</p>
     </aside>
   );
 }
