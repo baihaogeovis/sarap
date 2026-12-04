@@ -10,6 +10,7 @@ import { usePublishedMap } from "../features/map/usePublishedMap";
 import { useProject } from "../shell/ProjectContext";
 import { areaReadout, sceneLabel } from "../ui/format";
 import { Stepper } from "../ui/StageBar";
+import { QC_KIND_CLASS, QC_KIND_LABEL, qcKindPermission, qcKinds, type QcKind } from "./qcActions";
 
 const QUEUE = new Set(["draft", "pending_qc", "published", "withdrawn"]);
 const STATUS_LABEL: Record<string, string> = {
@@ -27,6 +28,7 @@ export function QcPage() {
   const [selectedId, setSelectedId] = useState(params.get("product") ?? "");
   const [comment, setComment] = useState("");
   const [error, setError] = useState("");
+  const [busyId, setBusyId] = useState("");
   const [review, setReview] = useState<LayerSpec[]>([]);
 
   function reload() {
@@ -70,22 +72,30 @@ export function QcPage() {
     return collectionCenter((map.payload?.area.aoi ?? null) as FeatureCollection | null) ?? [116.4, 39.9];
   }, [map.payload]);
 
-  async function act(kind: "submit" | "reject" | "publish" | "withdraw") {
+  async function act(kind: QcKind) {
     if (!product) return;
     if ((kind === "reject" || kind === "withdraw") && !comment.trim()) {
       setError(kind === "reject" ? "打回必须填写原因" : "撤回需要填写原因");
       return;
     }
     setError("");
+    setBusyId(product.id);
     try {
       if (kind === "submit") await api.submitProduct(product.id);
       if (kind === "reject") await api.rejectProduct(product.id, comment.trim());
       if (kind === "publish") await api.publishProduct(product.id, comment.trim());
       if (kind === "withdraw") await api.withdrawProduct(product.id, comment.trim());
+      if (kind === "new-version") {
+        const next = await api.newVersion(product.id);
+        setProducts((rows) => [next, ...rows.filter((row) => row.id !== next.id)]);
+        setSelectedId(next.id);
+      }
       setComment("");
       reload();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "操作失败");
+    } finally {
+      setBusyId("");
     }
   }
 
@@ -94,6 +104,7 @@ export function QcPage() {
   const published = product?.status === "published";
   const pending = product?.status === "pending_qc";
   const draft = product?.status === "draft";
+  const withdrawn = product?.status === "withdrawn";
 
   return (
     <div className="stage">
@@ -111,7 +122,7 @@ export function QcPage() {
             <select value={product?.id ?? ""} onChange={(event) => setSelectedId(event.target.value)}>
               {queue.map((item) => (
                 <option key={item.id} value={item.id}>
-                  {item.title} · {STATUS_LABEL[item.status] ?? item.status}
+                  {item.title} · v{item.version} · {STATUS_LABEL[item.status] ?? item.status}
                 </option>
               ))}
             </select>
@@ -127,8 +138,10 @@ export function QcPage() {
               <span className={`chip ${pending ? "qc" : published ? "pub" : draft ? "draft" : "reject"}`}>
                 {pending ? "待质检" : published ? "已发布" : draft ? "草稿" : "已撤回"}
               </span>{" "}
-              · {sceneLabel(product.scene_code)}
+              · v{product.version} · {sceneLabel(product.scene_code)}
             </p>
+            {draft && product.re_qc_required && <p className="hint">须重新质检。不能从草稿直接发布。</p>}
+            {withdrawn && product.withdraw_reason && <p className="hint">撤回原因：{product.withdraw_reason}</p>}
             {missingBaseline && (
               <div className="banner warn">
                 该区域暂无已发布的常年水体本底。当前只展示「提取水体 / 当期水体」，不得标注为「本次淹没」。
@@ -147,28 +160,22 @@ export function QcPage() {
             </div>
             {!canQc && <p className="warn">当前角色无权执行质检或发布。</p>}
             <div className="btn-row">
-              {draft && (
-                <button className="btn" type="button" disabled={!has("product.submit")} onClick={() => act("submit")}>
-                  提交质检
-                </button>
-              )}
-              {pending && (
-                <>
-                  <button className="btn accent" type="button" disabled={!has("product.publish")} onClick={() => act("publish")}>
-                    通过并发布
+              {qcKinds(product.status).map((kind) => {
+                if (kind === "withdraw" && !has("product.withdraw")) return null;
+                return (
+                  <button
+                    key={kind}
+                    className={QC_KIND_CLASS[kind]}
+                    type="button"
+                    disabled={busyId === product.id || !has(qcKindPermission(kind))}
+                    onClick={() => act(kind)}
+                  >
+                    {QC_KIND_LABEL[kind]}
                   </button>
-                  <button className="btn ghost" type="button" disabled={!has("product.qc")} onClick={() => act("reject")}>
-                    打回
-                  </button>
-                </>
-              )}
-              {published && has("product.withdraw") && (
-                <button className="btn danger" type="button" onClick={() => act("withdraw")}>
-                  撤回
-                </button>
-              )}
+                );
+              })}
             </div>
-            <p className="hint mt12">值班员不能撤回已发布产品。撤回仅管理员可见。</p>
+            <p className="hint mt12">值班员不能撤回已发布产品。撤回仅管理员可见。撤回后在此创建下一版本，新版本仍是草稿，须重新提交质检。</p>
             {error && <p className="error">{error}</p>}
           </>
         )}

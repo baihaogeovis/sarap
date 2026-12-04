@@ -119,9 +119,13 @@ python -m sarap_engine.demo_mock --with-baseline
 3. 换值班员 `duty@sarap.local` / `duty123`，打开「任务」。区域仍选示例区域，已发布本底选刚才的 `v1`，已入仓影像可以不选。创建洪水全流程任务。下拉里的「不指定」不是强制无本底：若该区域当时只有一份适用的已发布本底，平台会自动绑定它。多份已发布本底且没有 `preferred_version_id` 时，不指定会失败。
 4. 等任务变成 `succeeded`。产品先是 `draft`。草稿不进默认一张图和简报。
 5. 在「质检 / 发布」先提交质检。产品进入 `pending_qc` 后才能发布；打回会回到 `draft`，并且必须填写原因。`draft` 不能直接发布，管理员也不行。
-6. 打开「一张图」和「简报」，选示例区域。默认视图应是「本次淹没」，不是「提取水体（未扣本底）」。
+6. 打开「一张图」和「简报」，选示例区域。默认视图应是「本次淹没」，不是「提取水体（未扣本底）」。已发布产品可以下载 GeoPDF，图上同时有淹没矢量和 COG 瓦片。
+7. 换管理员，在质检页撤回这份产品。值班员点撤回会被拒绝。撤回后，默认一张图、默认简报和 GeoPDF 都不再包含它。
+8. 仍在质检页，选中已撤回的产品，点「创建下一版本」。新版本号加一，状态是草稿，并标「须重新质检」。这时唯一操作是「提交质检」，直接发布会被拒绝。提交后再发布，默认图才改看这一版。
 
-这一步的 mock 结果来自仓内 `fixture:public_validation_window`：800 m、10 m 网格、西侧开阔水体，坐标相对窗口西北角，放在示例区域分析网格的中部。它不是国内标注场景，也不含 Sen1Floods11 栅格。变化检测口径是当期确定水体减去有效已发布本底（`flood_event = water_current_hard AND NOT water_baseline_effective`）。本底缺测的像元不算本次淹没。
+能在 CI 里重复的部分（不启动 Docker、不跑 SNAP）写在 [acceptance-v1.md](acceptance-v1.md)。
+
+上面第 4–6 步的 mock 结果来自仓内 `fixture:public_validation_window`：800 m、10 m 网格、西侧开阔水体，坐标相对窗口西北角，放在示例区域分析网格的中部。它不是国内标注场景，也不含 Sen1Floods11 栅格。变化检测口径是当期确定水体减去有效已发布本底（`flood_event = water_current_hard AND NOT water_baseline_effective`）。本底缺测的像元不算本次淹没。
 
 对照已发布本底时，引擎回传并在默认图、默认简报上显示：
 
@@ -161,13 +165,13 @@ python -m sarap_engine.demo_mock --with-baseline
 cd apps/api && pip install -e ".[dev]" && pytest -q
 
 # Web
-cd apps/web && npm install && npm run typecheck && npm run build
+cd apps/web && npm install && npm test && npm run typecheck && npm run build
 
 # 引擎（mock）
 cd engine && pip install -e ".[dev]" && SARAP_ENGINE_MODE=mock pytest -q
 ```
 
-推到 `main` 或开 Pull Request 时，GitHub Actions（`.github/workflows/ci.yml`）会跑上述 API lint/测试、引擎 mock 测试和前端 typecheck/build。
+推到 `main` 或开 Pull Request 时，GitHub Actions（`.github/workflows/ci.yml`）会跑上述 API lint/测试、引擎 mock 测试，以及前端测试、typecheck 和 build。
 
 本地复跑：API pytest、引擎 `SARAP_ENGINE_MODE=mock` pytest、Web `npm run typecheck` 与 `npm run build` 需要通过。本环境通常没有 Docker 守护进程，镜像不一定在这里实际 build。
 
