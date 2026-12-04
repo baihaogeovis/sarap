@@ -23,15 +23,16 @@ export type LayerSpec = {
 };
 
 export const COLORS = {
-  water: "#2A6F7A",
-  event: "#C45C26",
-  baseline: "#4F8EA0",
-  qc: "#C9A227",
-  admin: "#8AA0AC",
-  road: "#D7C07A",
-  settlement: "#C9A227",
+  water: "#156E82",
+  event: "#0C4E5C",
+  baseline: "#5BB8C4",
+  qc: "#D36C2E",
+  admin: "#8AA6B2",
+  road: "#C4B48A",
+  settlement: "#C4A06A",
   cropland: "#8FA37A",
-  other: "#8AA0AC",
+  other: "#6B8290",
+  river: "#2B8F9C",
 };
 
 /** Mean lon/lat of a feature collection already in EPSG:4326. */

@@ -4,8 +4,10 @@ import { registerScene } from "../registry";
 /**
  * Flood is a registered scene package. The one-map loads published product
  * vectors from the platform; this module no longer synthesizes an extent.
- * Official class codes: 0 nodata, 1 non_water, 2 permanent_or_baseline_water,
- * 3 flood_event, 4 water_lowconf. No water-depth layer is registered.
+ * Official class codes: 0 nodata, 1 non_water, 2 baseline water,
+ * 3 this-event flood, 4 low confidence, 5 extracted_water.
+ * Without a published baseline the map shows class 5 only, never 本次淹没.
+ * No water-depth layer is registered.
  */
 export const floodScene = {
   code: "flood",

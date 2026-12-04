@@ -32,7 +32,7 @@ export function apiBase(): string {
   return import.meta.env.VITE_API_BASE_URL ?? "/api/v1";
 }
 
-export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+export async function requestEnvelope<T>(path: string, init: RequestInit = {}): Promise<Envelope<T>> {
   const headers = new Headers(init.headers);
   if (!headers.has("Content-Type") && init.body) {
     headers.set("Content-Type", "application/json");
@@ -48,6 +48,11 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
       body.error?.message ?? response.statusText,
     );
   }
+  return body;
+}
+
+export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const body = await requestEnvelope<T>(path, init);
   return body.data;
 }
 
@@ -83,6 +88,7 @@ export type Area = {
   grid_res_m: number;
   grid_origin_x: number;
   grid_origin_y: number;
+  timezone?: string;
   aoi_geojson: Record<string, unknown> | null;
   bbox_json: Project["bbox_json"];
   config_json: Record<string, unknown>;
@@ -150,11 +156,14 @@ export type Task = {
   s1_product_id: string;
   baseline_version_id: string | null;
   created_at: string;
+  acquisition_start?: string | null;
+  acquisition_end?: string | null;
 };
 
 export type Product = {
   id: string;
   project_id: string;
+  area_id?: string | null;
   task_id: string | null;
   scene_code: string;
   code: string;
@@ -169,8 +178,13 @@ export type Product = {
   s1_product_id: string;
   metadata_json: Record<string, unknown>;
   review_comment: string;
+  reject_reason?: string;
   withdraw_reason: string;
   published_at: string | null;
+  suggested_target_minutes?: number;
+  acquisition_start?: string | null;
+  acquisition_end?: string | null;
+  baseline_version?: string;
 };
 
 export type DataAssetVersion = {
@@ -328,6 +342,15 @@ export const api = {
   areas: (projectId: string) => request<Area[]>(`/projects/${projectId}/areas`),
   scenes: () => request<Scene[]>("/scenes"),
   activations: (projectId: string) => request<SceneActivation[]>(`/projects/${projectId}/scenes`),
+  activateScene: (projectId: string, body: Record<string, unknown>) =>
+    requestEnvelope<SceneActivation>(`/projects/${projectId}/scenes`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  createArea: (projectId: string, body: Record<string, unknown>) =>
+    requestEnvelope<Area>(`/projects/${projectId}/areas`, { method: "POST", body: JSON.stringify(body) }),
+  updateArea: (areaId: string, body: Record<string, unknown>) =>
+    requestEnvelope<Area>(`/areas/${areaId}`, { method: "PATCH", body: JSON.stringify(body) }),
   datasets: (projectId: string) => request<Dataset[]>(`/datasets?project_id=${projectId}`),
   createDataset: (body: Record<string, unknown>) =>
     request<Dataset>("/datasets", { method: "POST", body: JSON.stringify(body) }),
@@ -386,6 +409,7 @@ export const api = {
     URL.revokeObjectURL(url);
   },
   product: (id: string) => request<Product>(`/products/${id}`),
+  productLayers: (id: string) => request<{ layer_key: string }[]>(`/products/${id}/layers`),
   submitProduct: (id: string) => request<Product>(`/products/${id}/submit`, { method: "POST", body: "{}" }),
   rejectProduct: (id: string, comment: string) =>
     request<Product>(`/products/${id}/reject`, { method: "POST", body: JSON.stringify({ comment }) }),

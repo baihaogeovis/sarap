@@ -1,21 +1,36 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { ApiError, api, type Product, type Task } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
+import { MapView } from "../features/map/MapView";
+import { collectionCenter, type FeatureCollection } from "../features/map/layers";
+import { loadReviewLayers } from "../features/map/productLayers";
+import { aoiSpec } from "../features/map/specs";
+import { usePublishedMap } from "../features/map/usePublishedMap";
+import type { LayerSpec } from "../features/map/layers";
+import { useProject } from "../shell/ProjectContext";
+import { formatWindow, sceneLabel, taskPhase } from "../ui/format";
+import { Stepper } from "../ui/StageBar";
 
 const ACTIVE = new Set(["queued", "running"]);
+const TEMPLATE: Record<string, string> = {
+  flood_pipeline: "洪水应急 / 全流程（默认）",
+  water_extract: "洪水应急 / 水体提取（默认）",
+  change_detect: "洪水应急 / 变化检测",
+};
 
 export function TaskDetailPage() {
   const { id = "" } = useParams();
   const { has } = useAuth();
+  const { project, areas } = useProject();
   const [task, setTask] = useState<Task | null>(null);
   const [products, setProducts] = useState<Product[]>([]);
+  const [review, setReview] = useState<LayerSpec[]>([]);
   const [error, setError] = useState("");
 
   useEffect(() => {
     let stop = false;
     let timer = 0;
-
     async function tick() {
       try {
         const next = await api.task(id);
@@ -24,20 +39,43 @@ export function TaskDetailPage() {
         const rows = await api.products(next.project_id, next.id);
         if (stop) return;
         setProducts(rows);
-        if (ACTIVE.has(next.status)) {
-          timer = window.setTimeout(tick, 2000);
-        }
+        if (ACTIVE.has(next.status)) timer = window.setTimeout(tick, 2000);
       } catch (err) {
         if (!stop) setError(err instanceof ApiError ? err.message : "加载失败");
       }
     }
-
     tick();
     return () => {
       stop = true;
       window.clearTimeout(timer);
     };
   }, [id]);
+
+  const product = products[0] ?? null;
+  useEffect(() => {
+    if (!product) {
+      setReview([]);
+      return;
+    }
+    let cancelled = false;
+    loadReviewLayers(product)
+      .then((layers) => {
+        if (!cancelled) setReview(layers);
+      })
+      .catch(() => {
+        if (!cancelled) setReview([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [product?.id, product?.flood_event_status]);
+
+  const map = usePublishedMap(task?.area_id ?? "", project?.id);
+  const outline = aoiSpec(map.payload, {});
+  const layers = useMemo(() => (outline ? [outline, ...review] : review), [outline, review]);
+  const center = useMemo<[number, number]>(() => {
+    return collectionCenter((map.payload?.area.aoi ?? null) as FeatureCollection | null) ?? [116.4, 39.9];
+  }, [map.payload]);
 
   async function act(kind: "retry" | "cancel") {
     setError("");
@@ -52,72 +90,66 @@ export function TaskDetailPage() {
   if (!task && !error) return <p className="empty">加载任务…</p>;
   if (!task) return <p className="error">{error}</p>;
 
+  const phase = taskPhase(task, products);
+  const failed = phase.failed;
+  const windowText = formatWindow(task.acquisition_start, task.acquisition_end);
+
   return (
-    <>
-      <p className="page-lead">
-        <Link to="/tasks">返回任务列表</Link>
-      </p>
-      <div className="card">
-        <h3>{task.title}</h3>
-        <p>
-          编号 {task.code} · 场景 {task.scene_code} · 类型 {task.task_type}
-        </p>
-        <p>
-          状态 <span className={`status ${task.status}`}>{task.status}</span> · 进度 {task.progress}% · 步骤 {task.step || "—"}
+    <div className="stage">
+      <MapView bare layers={layers} center={center} fitToken={`${task.area_id}:${product?.id ?? ""}:${layers.map((layer) => layer.id).join(",")}`} />
+      <Stepper index={phase.index} failed={failed} complete={phase.complete} />
+      <aside className="panel float desk-card">
+        <h2>{task.title}</h2>
+        <p className="hint">
+          {sceneLabel(task.scene_code)}
+          {windowText ? ` · ${windowText}` : ` · ${task.code}`}
         </p>
         {task.s1_product_id && <p className="hint">Sentinel-1 {task.s1_product_id}</p>}
-        {task.engine_job_id && <p className="hint">引擎作业 {task.engine_job_id}</p>}
-        {task.error_code && <p className="error">{task.error_code}</p>}
-        {task.error_message && <p className="error">{task.error_message}</p>}
-        {ACTIVE.has(task.status) && <p className="hint">引擎处理中，页面会自动刷新。</p>}
-        <div className="btn-row">
-          <button className="btn" type="button" disabled={!has("task.retry")} onClick={() => act("retry")}>
+        {failed && (
+          <div className="banner fail">
+            处理失败：{task.error_message || task.error_code || "模板运算超时。"}可按原参数重跑。已发布成果不会被重跑覆盖。
+          </div>
+        )}
+        {phase.chip === "待质检" && <div className="banner warn">处理已完成，须经质检后才能发布。不能跳过质检。</div>}
+        <div className="field mt12">
+          <label>处理模板</label>
+          <select value={task.task_type} disabled>
+            <option value={task.task_type}>{TEMPLATE[task.task_type] ?? task.task_type}</option>
+          </select>
+        </div>
+        <div className="progress-meta">
+          <span>进度 {task.progress}%</span>
+          <span>引擎作业 {task.engine_job_id || "—"}</span>
+        </div>
+        <div className={`bar${failed ? " fail" : ""}`}>
+          <span style={{ width: `${Math.max(0, Math.min(100, task.progress))}%` }} />
+        </div>
+        <div className="btn-row mt16">
+          <button className={`btn ${failed ? "accent" : ""}`} type="button" disabled={!has("task.retry")} onClick={() => act("retry")}>
             重跑
           </button>
           <button className="btn ghost" type="button" disabled={!has("task.cancel")} onClick={() => act("cancel")}>
-            取消
+            取消任务
           </button>
+          {product?.status === "pending_qc" && (
+            <Link className="btn ghost" to={`/qc?product=${product.id}`}>
+              进入质检
+            </Link>
+          )}
+          {product?.status === "draft" && (
+            <Link className="btn ghost" to={`/qc?product=${product.id}`}>
+              提交质检
+            </Link>
+          )}
         </div>
-        {(!has("task.retry") || !has("task.cancel")) && <p className="warn">当前角色无权执行部分操作。</p>}
+        {(!has("task.retry") || !has("task.cancel")) && <p className="warn mt8">当前角色无权执行部分操作。</p>}
         {error && <p className="error">{error}</p>}
-      </div>
-      <div className="card" style={{ marginTop: 16 }}>
-        <h3>本任务产品</h3>
-        {products.length === 0 && <p className="empty">还没有产品。mock 引擎成功回传后会出现在这里和质检页，状态为 draft。</p>}
-        {products.length > 0 && (
-          <table className="table">
-            <thead>
-              <tr>
-                <th>标题</th>
-                <th>状态</th>
-                <th>淹没口径</th>
-                <th>面积</th>
-              </tr>
-            </thead>
-            <tbody>
-              {products.map((product) => (
-                <tr key={product.id}>
-                  <td>
-                    <Link to="/qc">{product.title}</Link>
-                    <div className="hint">{product.code}</div>
-                  </td>
-                  <td>
-                    <span className={`status ${product.status}`}>{product.status}</span>
-                  </td>
-                  <td>{product.flood_event_status || "—"}</td>
-                  <td>
-                    {product.flood_event_ha != null
-                      ? `${product.flood_event_ha} ha`
-                      : product.extracted_water_ha != null
-                        ? `${product.extracted_water_ha} ha`
-                        : "—"}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </div>
-    </>
+        <p className="hint mt12">未完成质检前不可跳到发布。第一版不输出水深。</p>
+        <p className="hint">
+          <Link to="/tasks">返回任务列表</Link>
+          {areas.find((item) => item.id === task.area_id) ? ` · ${areas.find((item) => item.id === task.area_id)?.name}` : ""}
+        </p>
+      </aside>
+    </div>
   );
 }
