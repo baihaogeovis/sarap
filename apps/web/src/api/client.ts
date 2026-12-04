@@ -180,6 +180,7 @@ export type Product = {
   review_comment: string;
   reject_reason?: string;
   withdraw_reason: string;
+  re_qc_required: boolean;
   published_at: string | null;
   suggested_target_minutes?: number;
   acquisition_start?: string | null;
@@ -417,6 +418,7 @@ export const api = {
     request<Product>(`/products/${id}/publish`, { method: "POST", body: JSON.stringify({ comment }) }),
   withdrawProduct: (id: string, reason: string) =>
     request<Product>(`/products/${id}/withdraw`, { method: "POST", body: JSON.stringify({ reason }) }),
+  newVersion: (id: string) => request<Product>(`/products/${id}/new-version`, { method: "POST", body: "{}" }),
   briefings: (projectId: string) => request<Briefing[]>(`/briefings?project_id=${projectId}`),
   briefing: (id: string) => request<Briefing>(`/briefings/${id}`),
   briefingPreview: (projectId: string, areaId: string, sceneCode?: string) => {

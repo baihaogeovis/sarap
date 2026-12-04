@@ -15,6 +15,7 @@ GitHub 仓库：[https://github.com/baihaogeovis/sarap](https://github.com/baiha
 - [架构说明](docs/architecture.md)
 - [TODO](docs/TODO.md)
 - [部署说明](docs/deployment.md)
+- [第一版联调验收（CI 可跑部分）](docs/acceptance-v1.md)
 - 数据模型：[docs/data-model.md](docs/data-model.md)
 - 引擎设计：[docs/engine-design.md](docs/engine-design.md)
 - 洪水产品规范：[docs/specs/](docs/specs/)
@@ -50,7 +51,7 @@ V1 UI/API roles are only `admin`, `duty_officer`, and `readonly`. The data model
 ## Permissions (v1 surface)
 
 - `admin` — manage org/project/members/scenes, run tasks, QC, publish and withdraw products, publish briefings.
-- `duty_officer` — create and run tasks, draft products, submit to QC, **perform QC and publish products**, and draft briefings. The default briefing is visible once a product is published. Publishing the briefing record needs `briefing.publish`, which the seeded admin has. Cannot manage members, configure scenes, or withdraw a published product.
+- `duty_officer` — create and run tasks, draft products, submit to QC, **perform QC and publish products**, and draft briefings. The default briefing is visible once a product is published. Publishing the briefing record needs `briefing.publish`, which the seeded admin has. Cannot manage members, configure scenes, or withdraw a published product. After an admin withdraws a product, the QC page offers 创建下一版本. That version is a new draft with `re_qc_required` and cannot be published until it is submitted again.
 - `readonly` — published products and briefings, one-map, and task lists. Write actions are hidden or disabled with an explanation.
 
 ## Web workbench
@@ -123,8 +124,8 @@ The Vite dev server proxies `/api` to `http://localhost:8000`. If the engine is 
 # API (RBAC + product state machine)
 cd apps/api && pip install -e ".[dev]" && pytest -q
 
-# Web typecheck / build
-cd apps/web && npm install && npm run typecheck && npm run build
+# Web unit test, typecheck, and build
+cd apps/web && npm install && npm test && npm run typecheck && npm run build
 
 # Engine tests, once that package is present
 cd engine && pip install -e ".[dev]" && SARAP_ENGINE_MODE=mock pytest -q

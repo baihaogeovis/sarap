@@ -85,7 +85,7 @@ Postgres 部署：`alembic upgrade head` 后启动；上线需加载 0002 迁移
 - 区域：`/projects/{id}/areas`、`/areas/{id}`
 - 编目：`/datasets`；本底资产 `/data-assets`、`/data-asset-versions/{id}/submit|publish|reject|deprecate`
 - 任务：`POST /tasks`（可传 `idempotency_key`；未传时平台按 `(scene_id, area_id, s1_product_id, baseline_version_id, algo_profile_id, param_hash)` 生成（`scene_id` 为平台场景 UUID，与引擎调度载荷一致；无 `s1_product_id` 时不自动生成））、`force_rerun`、列表/详情、取消、`/rerun`
-- 产品：`POST /products/{id}/submit`（仅 `draft`）、`/publish`（仅 `pending_qc`）、`/reject`（仅 `pending_qc`，必填原因）、`/withdraw`（admin，已发布）、`/new-version`、`/layers`、`/stats`
+- 产品：`POST /products/{id}/submit`（仅 `draft`）、`/publish`（仅 `pending_qc`）、`/reject`（仅 `pending_qc`，必填原因）、`/withdraw`（admin，已发布）、`/new-version`（仅 `withdrawn`；质检页按钮「创建下一版本」，新版本复制图层和影响统计，仍从 `draft` 重新质检）、`/layers`、`/stats`
 - 简报：草稿 CRUD、发布、归档
 - 内部：`/internal/products`、`/internal/tasks/{id}/events`
 
