@@ -20,6 +20,7 @@ from app.schemas.common import (
 )
 from app.services import audit
 from app.services.baselines import version_is_referenced
+from app.services.real_ingest import ingest_asset_version
 
 router = APIRouter(tags=["data-assets"])
 
@@ -182,6 +183,39 @@ def create_version(
         created_by=principal.id if principal.typ == "user" else None,
     )
     db.add(row)
+    db.commit()
+    db.refresh(row)
+    return ok(DataAssetVersionOut.model_validate(row).model_dump(mode="json"), status_code=201)
+
+
+@router.post("/data-assets/{asset_id}/versions/ingest")
+def ingest_version(
+    asset_id: uuid.UUID,
+    body: dict,
+    principal: Principal = Depends(get_current_principal),
+    db: Session = Depends(get_db),
+):
+    """Copy a real raster/vector into platform storage and create a draft version."""
+    principal.require("baseline.write")
+    asset = _asset(db, asset_id, principal.org_id)
+    uri = str((body or {}).get("storage_uri") or (body or {}).get("uri") or "")
+    version_no = str((body or {}).get("version_no") or "")
+    if not uri or not version_no:
+        raise APIError(422, "validation_error", "storage_uri and version_no are required")
+    from app.models import Area
+
+    area = db.get(Area, asset.area_id) if asset.area_id else None
+    row = ingest_asset_version(
+        db,
+        org_id=principal.org_id,
+        asset=asset,
+        uri=uri,
+        version_no=version_no,
+        area=area,
+        source=str((body or {}).get("source") or ""),
+        publish=False,
+        reviewer_id=principal.id if principal.typ == "user" else None,
+    )
     db.commit()
     db.refresh(row)
     return ok(DataAssetVersionOut.model_validate(row).model_dump(mode="json"), status_code=201)

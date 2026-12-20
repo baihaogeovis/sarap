@@ -16,9 +16,12 @@ from pyproj import Transformer
 from pyproj.exceptions import CRSError
 
 from app.services.cog import encode_rgba_cog
+from app.services.cog_reader import inspect_raster, read_bounds_rgba, sample_rgba
+from app.services.storage import exists as storage_exists
 
 _HALF = 20037508.342789244
 _TILE = 256
+# Embedded mock previews stay small. File-backed COGs are not subject to this cap.
 _MAX_PIXELS = 2_000_000
 _TRANSFORMERS: dict[tuple[str, str], Transformer] = {}
 _EMPTY_PNG: dict[int, bytes] = {}
@@ -31,6 +34,22 @@ def _transformer(source: str, target: str) -> Transformer:
         cached = Transformer.from_crs(source, target, always_xy=True)
         _TRANSFORMERS[key] = cached
     return cached
+
+
+def display_from_file(uri: str, metadata: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    if not uri or not storage_exists(uri):
+        return None
+    try:
+        info = inspect_raster(uri)
+    except Exception:
+        return None
+    if not info.get("crs") and metadata:
+        info["crs"] = (metadata or {}).get("crs") or ""
+    if not str(info.get("crs") or "").strip():
+        return None
+    info["storage_uri"] = uri
+    info["source"] = "file"
+    return info
 
 
 def decode_display(metadata: dict[str, Any] | None) -> tuple[np.ndarray, dict[str, Any]] | None:
@@ -124,6 +143,32 @@ def tile_bounds(z: int, x: int, y: int) -> tuple[float, float, float, float]:
     return minx, maxy - span, minx + span, maxy
 
 
+def render_tile_from_file(uri: str, display: dict[str, Any], z: int, x: int, y: int, size: int = _TILE) -> bytes:
+    minx, miny, maxx, maxy = tile_bounds(z, x, y)
+    footprint = _footprint_3857(display)
+    if footprint is None:
+        return empty_png(size)
+    fx0, fy0, fx1, fy1 = footprint
+    if maxx < fx0 or minx > fx1 or maxy < fy0 or miny > fy1:
+        return empty_png(size)
+    try:
+        rgba = read_bounds_rgba(
+            uri,
+            minx=minx,
+            miny=miny,
+            maxx=maxx,
+            maxy=maxy,
+            out_width=size,
+            out_height=size,
+            dst_crs="EPSG:3857",
+        )
+    except Exception:
+        return empty_png(size)
+    if not np.any(rgba[:, :, 3]):
+        return empty_png(size)
+    return encode_png(rgba)
+
+
 def render_tile(rgba: np.ndarray, display: dict[str, Any], z: int, x: int, y: int, size: int = _TILE) -> bytes:
     minx, miny, maxx, maxy = tile_bounds(z, x, y)
     footprint = _footprint_3857(display)
@@ -164,6 +209,16 @@ def cog_bytes(rgba: np.ndarray, display: dict[str, Any]) -> bytes:
         res_x=abs(float(resx)),
         res_y=abs(float(resy)),
     )
+
+
+def sample_hit_file(uri: str, display: dict[str, Any], lon: float, lat: float) -> bool:
+    try:
+        transformer = _transformer("EPSG:4326", str(display["crs"]))
+        x, y = transformer.transform(float(lon), float(lat))
+    except (CRSError, TypeError, ValueError, KeyError):
+        return False
+    pixel = sample_rgba(uri, float(x), float(y))
+    return bool(pixel and pixel[3] > 0)
 
 
 def sample_hit(rgba: np.ndarray, display: dict[str, Any], lon: float, lat: float) -> bool:

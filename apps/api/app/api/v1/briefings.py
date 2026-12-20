@@ -8,13 +8,13 @@ from sqlalchemy.orm import Session
 from app.api.v1.serializers import briefing_out
 from app.core.db import get_db
 from app.core.deps import Principal, get_current_principal
-from app.core.responses import APIError, bytes_response, ok
+from app.core.responses import APIError, bytes_response, ok, stream_uri_response
 from app.models import Area, Briefing, Product, Project, Scene
 from app.models.base import utcnow
 from app.schemas.common import BriefingIn
 from app.services import audit
 from app.services.briefing_view import briefing_document, preview_briefing
-from app.services.map_layers import emergency_pdf_bytes
+from app.services.map_layers import emergency_pdf_bytes, emergency_pdf_uri
 
 router = APIRouter(prefix="/briefings", tags=["briefings"])
 
@@ -105,6 +105,9 @@ def preview(
 def _published_pdf(request: Request, db: Session, product: Product | None):
     if product is None or product.status != "published":
         raise APIError(404, "not_found", "GeoPDF is available after a product is published")
+    uri = emergency_pdf_uri(db, product)
+    if uri:
+        return stream_uri_response(request, uri, "application/pdf", filename="emergency-map.pdf")
     data = emergency_pdf_bytes(db, product)
     if data is None:
         raise APIError(404, "not_found", "This published product has no GeoPDF")

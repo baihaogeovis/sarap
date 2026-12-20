@@ -90,7 +90,11 @@ def ingest_product(body: InternalProductIn, db: Session = Depends(get_db)):
     row.flood_event_status = product_service.flood_event_status_for(db, row, has_result=True)
     db.add(row)
     db.flush()
-    product_service.sync_layers(db, row, body.artifacts_json)
+    from app.services.artifacts import persist_product_artifacts
+
+    artifacts = persist_product_artifacts(row, body.artifacts_json)
+    row.artifacts_json = artifacts
+    product_service.sync_layers(db, row, artifacts)
     product_service.sync_area_stats(db, row)
     impact_doc = body.impact_stats or product_service.impact_document_from_artifacts(body.artifacts_json)
     product_service.sync_cross_stats(db, row, impact_doc)
@@ -126,7 +130,18 @@ def update_progress(task_id: uuid.UUID, payload: dict, db: Session = Depends(get
     task_service.apply_event(db, task, payload)
     db.commit()
     db.refresh(task)
-    return ok({"id": str(task.id), "status": task.status, "progress": task.progress, "step": task.step})
+    return ok(
+        {
+            "id": str(task.id),
+            "status": task.status,
+            "progress": task.progress,
+            "step": task.step,
+            "progress_json": task.progress_json,
+            "log_uri": task.log_uri,
+            "error_code": task.error_code,
+            "error_message": task.error_message,
+        }
+    )
 
 
 

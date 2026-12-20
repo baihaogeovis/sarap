@@ -116,7 +116,10 @@ def test_mock_published_baseline_without_raster_uses_synthetic(tmp_path):
     assert meta["extras"]["mock"] is True
 
 
-def test_snap_mode_missing_gpt_does_not_fall_back_to_mock(tmp_path):
+def test_snap_mode_missing_gpt_does_not_fall_back_to_mock(tmp_path, monkeypatch):
+    # Host gpt must not change this assertion: snap mode still fails closed.
+    monkeypatch.setattr("sarap_engine.plugins.snap.plugin.find_gpt", lambda binary="gpt": None)
+    monkeypatch.setattr("sarap_engine.plugins.snap.runner.find_gpt", lambda binary="gpt": None)
     app = _app(_settings(tmp_path, mode="snap"))
     client = TestClient(app)
     resp = client.post("/internal/engine/jobs", json=_platform_job())

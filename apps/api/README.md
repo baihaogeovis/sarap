@@ -48,6 +48,25 @@ OpenAPI：`http://localhost:8000/openapi.json`，文档：`/docs`。
 
 Postgres 部署：`alembic upgrade head` 后启动；上线需加载 0002 迁移中的 `audit_logs` 不可变触发器。
 
+## 真实数据入库
+
+平台不下载 Sentinel-1。把已经落地的数据目录交给入库命令即可。目录里可以放：
+
+- Sentinel-1 IW GRD：`*.SAFE` 目录或 zip
+- 常年水体本底：文件名含 `permanent` / `jrc` / `water` / `baseline` 的 `.tif` COG
+- 影响底图：`impact_layers.gpkg`，或文件名含 county / township / road / settlement 的 GeoJSON、GPKG、COG
+
+```bash
+cd apps/api
+# 只查看将要入库的文件
+python -m app.ingest_cli --data-dir /data/real --dry-run
+
+# 写入演示组织/项目/区域；--publish 会把本底和参考层走 submit → publish
+python -m app.ingest_cli --data-dir /data/real --project-code demo-pilot --area-code demo-area --publish
+```
+
+HTTP 等价接口：`POST /api/v1/datasets/ingest`（`storage_uri`）以及 `POST /api/v1/data-assets/{id}/versions/ingest`。版本默认是 `draft`，发布仍走原来的 submit / publish，不会跳过审核。产品发布路径保持 `draft → submit → pending_qc → publish`。
+
 ## 鉴权与角色
 
 - 人：邮箱 + 密码 + JWT（access + refresh）。Claims 含 `sub`、`ptype`、`org_id`、`roles`、`permissions`、`jti`。
@@ -57,6 +76,10 @@ Postgres 部署：`alembic upgrade head` 后启动；上线需加载 0002 迁移
 - 越权 403，只靠依赖注入，不靠前端。
 
 ## 与引擎的 HTTP 约定
+
+平台用 `SARAP_ENGINE_MODE=mock|snap` 决定提交给引擎的 `execution_mode`。该开关与 API 宿主机是否安装 `gpt` 无关：mock 单测不依赖 SNAP；`snap` 且引擎找不到 `gpt` 时任务以明确错误失败，不会改走 mock。提交只等待引擎接受作业（`SARAP_ENGINE_SUBMIT_TIMEOUT_SECONDS`，默认可重试），SNAP 长任务在引擎 worker 里异步跑。进度、步骤、日志和失败码由 `/internal/tasks/{id}/progress` 与 `/events` 回写。超过 `SARAP_TASK_TIMEOUT_SECONDS`（默认 14400，对齐建议目标 240 分钟，不是合同 SLA）仍未结束时，任务记为 `failed` / `TASK_TIMEOUT` 并写审计，不会静默挂起。
+
+大体积 COG 与 GeoPDF 落到 `SARAP_STORAGE_ROOT` 或 MinIO/S3（`SARAP_STORAGE_BACKEND=s3`）。瓦片按窗口读取，下载支持 HTTP Range，不再把整幅栅格嵌进 JSON，也不再受约 2 MB 嵌入上限限制。
 
 平台 → 引擎（`SARAP_ENGINE_URL`，共享 token）：
 
@@ -83,7 +106,7 @@ Postgres 部署：`alembic upgrade head` 后启动；上线需加载 0002 迁移
 - 服务账号：`POST /service-accounts`（返回一次 key）、`POST /service-accounts/{id}/revoke`
 - 场景：`GET /scenes`；`POST/PATCH /projects/{id}/scenes`（无本底开通返回 warning）
 - 区域：`/projects/{id}/areas`、`/areas/{id}`
-- 编目：`/datasets`；本底资产 `/data-assets`、`/data-asset-versions/{id}/submit|publish|reject|deprecate`
+- 编目：`/datasets`、`POST /datasets/ingest`（Sentinel-1 `.SAFE` / zip / 对象存储 URI）；本底资产 `/data-assets`、`POST /data-assets/{id}/versions/ingest`、`/data-asset-versions/{id}/submit|publish|reject|deprecate`
 - 任务：`POST /tasks`（可传 `idempotency_key`；未传时平台按 `(scene_id, area_id, s1_product_id, baseline_version_id, algo_profile_id, param_hash)` 生成（`scene_id` 为平台场景 UUID，与引擎调度载荷一致；无 `s1_product_id` 时不自动生成））、`force_rerun`、列表/详情、取消、`/rerun`
 - 产品：`POST /products/{id}/submit`（仅 `draft`）、`/publish`（仅 `pending_qc`）、`/reject`（仅 `pending_qc`，必填原因）、`/withdraw`（admin，已发布）、`/new-version`（仅 `withdrawn`；质检页按钮「创建下一版本」，新版本复制图层和影响统计，仍从 `draft` 重新质检）、`/layers`、`/stats`
 - 简报：草稿 CRUD、发布、归档
