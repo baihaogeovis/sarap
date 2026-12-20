@@ -7,6 +7,7 @@ import {
   countPdfPages,
   geopdfFilename,
   geopdfSuccessMessage,
+  readBlobBytes,
 } from "./geopdf";
 
 export function GeoPdfButton({
@@ -31,7 +32,7 @@ export function GeoPdfButton({
     setNotice("");
     try {
       const result = await api.downloadGeopdf(path, filename);
-      const pages = countPdfPages(await result.blob.arrayBuffer());
+      const pages = countPdfPages(await readBlobBytes(result.blob));
       setNotice(geopdfSuccessMessage(pages));
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "GeoPDF 专题图下载失败");

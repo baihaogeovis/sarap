@@ -45,6 +45,7 @@ describe("GeoPdfButton", () => {
     expect(host.textContent).toContain("正在下载 GeoPDF 专题图");
     await act(async () => {
       resolveDownload({ blob: pdf, filename: "thematic-map.pdf", contentType: "application/pdf" });
+      await new Promise((resolve) => setTimeout(resolve, 30));
     });
     expect(host.textContent).toContain("已下载 GeoPDF 专题图（2 页）");
     root.unmount();
