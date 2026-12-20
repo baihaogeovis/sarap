@@ -14,10 +14,10 @@ import { fromLonLat, toLonLat, transformExtent } from "ol/proj";
 import { createEmpty, extend, isEmpty, type Extent } from "ol/extent";
 import { Fill, Stroke, Style } from "ol/style";
 import type { FeatureLike } from "ol/Feature";
+import { loadAuthorizedBlob } from "@sarap/api-client";
 import type { LayerSpec } from "./layers";
 import { attachSwipe } from "./swipe";
 import { exportMapPng } from "./exportPng";
-import { getToken } from "../../api/client";
 import { depthKey } from "../../ui/format";
 import type { RasterSpec } from "./specs";
 
@@ -69,11 +69,7 @@ function loadAuthTile(tile: Tile, src: string) {
   if (!(tile instanceof ImageTile)) return;
   const image = tile.getImage();
   if (!(image instanceof HTMLImageElement)) return;
-  const headers = new Headers();
-  const token = getToken();
-  if (token) headers.set("Authorization", `Bearer ${token}`);
-  fetch(src, { headers })
-    .then((response) => (response.ok ? response.blob() : Promise.reject(new Error("tile"))))
+  loadAuthorizedBlob(src)
     .then((blob) => {
       const url = URL.createObjectURL(blob);
       image.onload = () => URL.revokeObjectURL(url);
@@ -143,6 +139,7 @@ export function MapView({
   const [internalSwipe, setInternalSwipe] = useState(false);
   const [internalRatio, setInternalRatio] = useState(0.5);
   const [identify, setIdentify] = useState<Record<string, unknown> | null>(null);
+  const [tileState, setTileState] = useState<"idle" | "loading" | "ready" | "error">("idle");
   const ratioRef = useRef(swipeRatio ?? internalRatio);
   const fittedToken = useRef("");
   const pendingFit = useRef<{ token: string; extent: Extent } | null>(null);
@@ -237,22 +234,54 @@ export function MapView({
     const format = new GeoJSON();
     const created: VectorLayer<VectorSource>[] = [];
     const rasterBounds: Array<[number, number, number, number]> = [];
-    rasters
-      .filter((spec) => spec.visible && spec.url)
-      .forEach((spec) => {
-        rasterBounds.push(spec.bounds);
-        map.addLayer(
-          new TileLayer({
-            source: new XYZ({
-              url: spec.url,
-              wrapX: false,
-              maxZoom: 19,
-              tileLoadFunction: loadAuthTile,
-            }),
-            properties: { id: spec.id, kind: "raster" },
-          }),
-        );
+    const visibleRasters = rasters.filter((spec) => spec.visible && spec.url);
+    let pending = 0;
+    let failed = 0;
+    let loaded = 0;
+    const publishTiles = () => {
+      if (!visibleRasters.length) {
+        setTileState("idle");
+        return;
+      }
+      if (pending > 0) setTileState("loading");
+      else if (failed > 0 && loaded === 0) setTileState("error");
+      else if (failed > 0) setTileState("error");
+      else setTileState("ready");
+    };
+    if (visibleRasters.length) setTileState("loading");
+    else setTileState("idle");
+    visibleRasters.forEach((spec) => {
+      rasterBounds.push(spec.bounds);
+      const extent = transformExtent(spec.bounds, "EPSG:4326", "EPSG:3857");
+      const source = new XYZ({
+        url: spec.url,
+        wrapX: false,
+        maxZoom: 19,
+        tileLoadFunction: loadAuthTile,
+        transition: 0,
       });
+      source.on("tileloadstart", () => {
+        pending += 1;
+        publishTiles();
+      });
+      source.on("tileloadend", () => {
+        pending = Math.max(0, pending - 1);
+        loaded += 1;
+        publishTiles();
+      });
+      source.on("tileloaderror", () => {
+        pending = Math.max(0, pending - 1);
+        failed += 1;
+        publishTiles();
+      });
+      map.addLayer(
+        new TileLayer({
+          source,
+          extent,
+          properties: { id: spec.id, kind: "raster" },
+        }),
+      );
+    });
     const visible = layers.filter((spec) => spec.visible && spec.geojson);
     visible.forEach((spec) => {
       const source = new VectorSource({
@@ -294,6 +323,13 @@ export function MapView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [layers, rasters, swipeOn, fitToken, clipKey]);
 
+  const tileNotice =
+    tileState === "loading"
+      ? "正在加载 Sentinel-1 栅格瓦片…"
+      : tileState === "error"
+        ? "部分栅格瓦片加载失败。可刷新页面后重试，矢量范围仍可查看。"
+        : "";
+
   return (
     <div className={`${compact ? "map-wrap compact" : "map-wrap"}${bare ? " bare" : ""}`}>
       {!bare && (
@@ -318,6 +354,7 @@ export function MapView({
         </div>
       )}
       {!bare && notice && <div className="map-empty">{notice}</div>}
+      {tileNotice && <div className={`map-tile-status${tileState === "error" ? " fail" : ""}`}>{tileNotice}</div>}
       {!bare && identify && (
         <div className="identify-pop">
           <strong>点选查询</strong>

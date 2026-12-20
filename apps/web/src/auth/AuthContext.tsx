@@ -1,6 +1,6 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { api, getToken, setToken, type User } from "../api/client";
+import { api, getToken, setToken, type User } from "@sarap/api-client";
 
 type AuthState = {
   user: User | null;

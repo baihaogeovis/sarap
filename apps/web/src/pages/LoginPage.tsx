@@ -1,6 +1,6 @@
 import { FormEvent, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { ApiError } from "../api/client";
+import { ApiError } from "@sarap/api-client";
 import { useAuth } from "../auth/AuthContext";
 import { Icon } from "../ui/icons";
 import { LoginScene } from "../ui/LoginScene";

@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useState } from "react";
 import { NavLink } from "react-router-dom";
-import { ApiError, api, type Baseline, type DataAsset, type Dataset } from "../api/client";
+import { ApiError, api, type Baseline, type DataAsset, type Dataset } from "@sarap/api-client";
 import { useAuth } from "../auth/AuthContext";
 import { useProject } from "../shell/ProjectContext";
 import { formatMonthDay } from "../ui/format";

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { useSearchParams } from "react-router-dom";
-import { api, type ImpactSummary } from "../api/client";
+import { api, type ImpactSummary } from "@sarap/api-client";
+import { GeoPdfButton } from "../features/GeoPdfButton";
 import { useAuth } from "../auth/AuthContext";
 import { MapView } from "../features/map/MapView";
 import { collectionCenter, type FeatureCollection } from "../features/map/layers";
@@ -373,7 +374,6 @@ function ImpactNote({
   };
 }) {
   const impact = product.impact;
-  const [pdfError, setPdfError] = useState("");
   if (!impact?.impact_configured && !product.geopdf_path) return null;
   return (
     <aside className="panel float" style={{ left: 16, bottom: 16, width: 260, top: "auto" }}>
@@ -391,19 +391,7 @@ function ImpactNote({
           </div>
         </>
       )}
-      {product.geopdf_path && (
-        <button
-          className="btn sm mt8"
-          type="button"
-          onClick={() => {
-            setPdfError("");
-            api.download(product.geopdf_path || "", "emergency-map.pdf").catch(() => setPdfError("GeoPDF 下载失败"));
-          }}
-        >
-          下载 GeoPDF
-        </button>
-      )}
-      {pdfError && <p className="error">{pdfError}</p>}
+      {product.geopdf_path && <GeoPdfButton path={product.geopdf_path} className="btn sm mt8" />}
       <p className="hint mt8">统计基于雷达提取范围，不含水深。分析用区域坐标系。</p>
     </aside>
   );

@@ -1,6 +1,6 @@
 
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { api, type Area, type Project } from "../api/client";
+import { api, type Area, type Project } from "@sarap/api-client";
 import { useAuth } from "../auth/AuthContext";
 
 type ProjectState = {

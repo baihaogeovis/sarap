@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import type Map from "ol/Map";
-import { api, apiBase, type BriefingDocument, type MapLayerKind, type MapRasterLayer } from "../../api/client";
+import { api, tileUrl, type BriefingDocument, type MapLayerKind, type MapRasterLayer } from "@sarap/api-client";
 import { MapView, type RasterSpec } from "../map/MapView";
 import { COLORS, collectionCenter, type FeatureCollection, type LayerSpec } from "../map/layers";
 import { formatArea, formatShanghai } from "../../ui/format";
@@ -44,7 +44,7 @@ export function BriefingSheet({
           id: `raster:${raster.layer_key}`,
           title: raster.title,
           visible: true,
-          url: `${apiBase()}${raster.tile_template}`,
+          url: tileUrl(raster.tile_template),
           bounds,
         },
       ];

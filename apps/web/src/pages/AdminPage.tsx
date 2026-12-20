@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useState } from "react";
-import { api, type Area, type DataAsset, type Scene, type SceneActivation } from "../api/client";
+import { api, type Area, type DataAsset, type Scene, type SceneActivation } from "@sarap/api-client";
 import { useAuth } from "../auth/AuthContext";
 import { useProject } from "../shell/ProjectContext";
 import { ROLE_LABEL } from "../ui/format";

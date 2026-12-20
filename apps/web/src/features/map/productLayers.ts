@@ -1,4 +1,4 @@
-import { api, type MapGeoJson } from "../../api/client";
+import { api, type MapGeoJson } from "@sarap/api-client";
 import { colorFor } from "./specs";
 import type { FeatureCollection, GeoFeature, LayerSpec } from "./layers";
 

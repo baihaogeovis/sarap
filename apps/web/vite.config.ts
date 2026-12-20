@@ -6,7 +6,7 @@ export default defineConfig({
   plugins: [react()],
   resolve: {
     alias: {
-      "@sarap/api-client": path.resolve(__dirname, "../../packages/api-client/index.ts"),
+      "@sarap/api-client": path.resolve(__dirname, "../../packages/api-client/client.ts"),
     },
   },
   server: {

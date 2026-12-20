@@ -1,9 +1,11 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import type Map from "ol/Map";
-import { ApiError, api, type Briefing, type BriefingDocument } from "../api/client";
+import { ApiError, api, type Briefing, type BriefingDocument } from "@sarap/api-client";
 import { useAuth } from "../auth/AuthContext";
 import { BriefingSheet } from "../features/briefing/BriefingSheet";
+import { GeoPdfButton } from "../features/GeoPdfButton";
+import { GEOPDF_MISSING } from "../features/geopdf";
 import { exportMapPng } from "../features/map/exportPng";
 import { useProject } from "../shell/ProjectContext";
 
@@ -16,7 +18,6 @@ export function BriefingsPage() {
   const [title, setTitle] = useState("洪水应急简报");
   const [summary, setSummary] = useState("");
   const [error, setError] = useState("");
-  const [downloadError, setDownloadError] = useState("");
   const mapRef = useRef<Map | null>(null);
 
   useEffect(() => {
@@ -110,17 +111,7 @@ export function BriefingsPage() {
             <textarea rows={6} value={summary} onChange={(event) => setSummary(event.target.value)} />
           </div>
           <div className="btn-row">
-            <button
-              className="btn"
-              type="button"
-              disabled={!preview?.geopdf_path}
-              onClick={() => {
-                setDownloadError("");
-                api.download(preview?.geopdf_path || "", "emergency-map.pdf").catch(() => setDownloadError("GeoPDF 下载失败"));
-              }}
-            >
-              导出 PDF
-            </button>
+            <GeoPdfButton path={preview?.geopdf_path} className="btn" />
             <button
               className="btn ghost"
               type="button"
@@ -131,13 +122,12 @@ export function BriefingsPage() {
               导出 PNG
             </button>
           </div>
-          {!preview?.geopdf_path && <p className="hint mt8">已发布产品带有 GeoPDF 时才能导出 PDF。</p>}
+          {!preview?.geopdf_path && <p className="hint mt8">{GEOPDF_MISSING}</p>}
           <button className="btn ghost mt12" type="submit" disabled={isReadonly || !has("briefing.write")}>
             保存草稿
           </button>
           {(isReadonly || !has("briefing.write")) && <p className="warn">当前角色无权执行该操作。</p>}
           {error && <p className="error">{error}</p>}
-          {downloadError && <p className="error">{downloadError}</p>}
         </form>
         <div className="mt16">
           <h3>简报列表</h3>
