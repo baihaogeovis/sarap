@@ -12,12 +12,13 @@
 - [x] 一张图 COG 瓦片：已发布产品的本次淹没 / 提取水体 / 本底水体以 RGBA COG 提供，默认地图用 XYZ 瓦片缩放。点选可识别栅格类。PNG 仍是应急图预览，正式出图是 GeoPDF。国内实景和 SNAP 正射不在此项。
 - [x] `packages/api-client` 由 OpenAPI 生成。Web 的地图栅格类型从这里引用；其余调用仍在 `apps/web/src/api/client.ts`。
 - [x] 继续完成 M1（至 2026-11-27）：登录三角色、项目/区域、场景开通、编目与本底库的可演示闭环。管理员在本底库发布常年水体（栅格路径可留空），值班员用该已发布 `baseline_version_id` 建洪水任务并发布产品后，默认一张图和简报显示本次淹没。mock 数字见部署说明。SNAP 与国内实景仍未做。已发布产品的应急图可以下载 GeoPDF。
-- [ ] M2（2026-11-28 至 12-11）：任务中心 + SNAP 真链 + 简单质检发布闭环。
-- [ ] M3（2026-12-12 至 12-18）：一张图与简报收口，第一版验收。
+- [x] 质检页在产品撤回后提供「创建下一版本」，调用已有 `POST /products/{id}/new-version`。新版本仍是 `draft`，`re_qc_required=true`，不能跳过质检。CI 可跑的值班主路径见 [acceptance-v1.md](acceptance-v1.md)。
+- [ ] M2（2026-11-28 至 12-11）：任务中心 + SNAP 真链 + 简单质检发布闭环。任务中心和强制质检发布已在 mock 上跑通；SNAP `gpt` 真链仍未做。
+- [ ] M3（2026-12-12 至 12-18）：一张图与简报收口，第一版验收。联调验收已开始，mock 主路径可在 CI 里重复跑。SNAP/gpt 和国内试点数据仍挡住验收完成。
 
 ## 引擎与处理
 
-- [ ] 在有 SNAP `gpt` 的环境中跑通真实处理链；缺 `gpt` 时必须报 `GPT_NOT_FOUND`，不得偷跑 mock。
+- [ ] 在有 SNAP `gpt` 的环境中跑通真实处理链；缺 `gpt` 时必须报 `GPT_NOT_FOUND`，不得偷跑 mock。当前 CI 和本地 mock 都不安装 SNAP，不能把这条写成已完成。
 - [x] 正式引用本底时只认已发布的 `baseline_version_id`；多版本冲突按 `preferred_version_id` 解析，否则失败，禁止静默任选。未发布版本返回 `BASELINE_NOT_PUBLISHED`。旧 `/baselines` 不参与洪水判定。
 - [ ] 产品和任务稳定返回成像时间与 `s1_product_id`。
 - [ ] 工作目录、对象存储和失败现场的保留策略按规范落地，避免已发布成果被覆盖。

@@ -234,7 +234,7 @@ def new_version(db: Session, product: Product, principal: Principal) -> Product:
     )
     db.add(clone)
     db.flush()
-    # Copy layers and P0 area stats onto the new draft. Cross-stats stay with the old row.
+    # Copy layers and measured stats onto the new draft. The withdrawn row keeps its own copies.
     for layer in db.query(ProductLayer).filter(ProductLayer.product_id == product.id).all():
         db.add(
             ProductLayer(
@@ -246,11 +246,7 @@ def new_version(db: Session, product: Product, principal: Principal) -> Product:
                 metadata_json=dict(layer.metadata_json or {}),
             )
         )
-    for stat in (
-        db.query(ImpactStat)
-        .filter(ImpactStat.product_id == product.id, ImpactStat.object_type == "extent")
-        .all()
-    ):
+    for stat in db.query(ImpactStat).filter(ImpactStat.product_id == product.id).all():
         db.add(
             ImpactStat(
                 org_id=stat.org_id,
