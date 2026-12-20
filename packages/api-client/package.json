@@ -2,6 +2,11 @@
   "name": "@sarap/api-client",
   "version": "0.0.0",
   "private": true,
-  "description": "TypeScript types generated from the SARAP OpenAPI schema.",
-  "types": "index.ts"
+  "description": "Typed SARAP /api/v1 client and OpenAPI-generated schema types.",
+  "type": "module",
+  "types": "client.ts",
+  "exports": {
+    ".": "./client.ts",
+    "./schema": "./index.ts"
+  }
 }

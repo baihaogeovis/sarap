@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, type MapPayload } from "../../api/client";
+import { api, type MapPayload } from "@sarap/api-client";
 
 export function usePublishedMap(areaId: string, projectId?: string, sceneCode?: string) {
   const [payload, setPayload] = useState<MapPayload | null>(null);

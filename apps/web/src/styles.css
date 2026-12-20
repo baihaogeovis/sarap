@@ -392,6 +392,12 @@ textarea.input, .field textarea { min-height: 96px; resize: vertical; line-heigh
   background: var(--surface); border-radius: 14px; padding: 12px 14px;
   text-align: center; color: var(--text-2); box-shadow: var(--shadow); font-size: 13px;
 }
+.map-tile-status {
+  position: absolute; z-index: 3; left: 50%; top: 64px; transform: translateX(-50%);
+  background: var(--surface); border-radius: 999px; padding: 6px 12px;
+  color: var(--text-2); box-shadow: var(--shadow-sm); font-size: 12px; pointer-events: none;
+}
+.map-tile-status.fail { color: var(--danger); }
 .identify-pop {
   position: absolute; z-index: 2; right: 12px; top: 12px; width: 240px;
   background: var(--surface); border-radius: 14px; padding: 12px; box-shadow: var(--shadow); font-size: 13px;

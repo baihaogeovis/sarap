@@ -1,14 +1,16 @@
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { ApiError, api, type Product } from "../api/client";
+import { ApiError, api, type Product } from "@sarap/api-client";
 import { useAuth } from "../auth/AuthContext";
 import { MapView } from "../features/map/MapView";
 import { collectionCenter, type FeatureCollection, type LayerSpec } from "../features/map/layers";
 import { loadReviewLayers } from "../features/map/productLayers";
-import { aoiSpec } from "../features/map/specs";
+import { boundsFromGeojson, loadReviewRasters } from "../features/map/reviewRasters";
+import { aoiSpec, type RasterSpec } from "../features/map/specs";
 import { usePublishedMap } from "../features/map/usePublishedMap";
 import { useProject } from "../shell/ProjectContext";
-import { areaReadout, sceneLabel } from "../ui/format";
+import { areaReadout, formatWindow, sceneLabel } from "../ui/format";
+import { productQcWarnings } from "../ui/taskStatus";
 import { Stepper } from "../ui/StageBar";
 import { QC_KIND_CLASS, QC_KIND_LABEL, qcKindPermission, qcKinds, type QcKind } from "./qcActions";
 
@@ -30,6 +32,7 @@ export function QcPage() {
   const [error, setError] = useState("");
   const [busyId, setBusyId] = useState("");
   const [review, setReview] = useState<LayerSpec[]>([]);
+  const [rasters, setRasters] = useState<RasterSpec[]>([]);
 
   function reload() {
     if (!project) return;
@@ -47,15 +50,23 @@ export function QcPage() {
   useEffect(() => {
     if (!product) {
       setReview([]);
+      setRasters([]);
       return;
     }
     let cancelled = false;
     loadReviewLayers(product)
-      .then((layers) => {
-        if (!cancelled) setReview(layers);
+      .then(async (layers) => {
+        if (cancelled) return;
+        setReview(layers);
+        const fallback = layers.map((layer) => boundsFromGeojson(layer.geojson)).find((bounds) => bounds != null) ?? null;
+        const nextRasters = await loadReviewRasters(product, fallback);
+        if (!cancelled) setRasters(nextRasters);
       })
       .catch(() => {
-        if (!cancelled) setReview([]);
+        if (!cancelled) {
+          setReview([]);
+          setRasters([]);
+        }
       });
     return () => {
       cancelled = true;
@@ -65,9 +76,12 @@ export function QcPage() {
   const map = usePublishedMap(product?.area_id ?? areas[0]?.id ?? "", project?.id);
   const outline = aoiSpec(map.payload, {});
   const layers = useMemo(() => {
-    if (review.length) return outline ? [outline, ...review] : review;
+    const vectors = rasters.length
+      ? review.filter((layer) => layer.kind !== "water" && layer.kind !== "event" && layer.kind !== "baseline")
+      : review;
+    if (vectors.length) return outline ? [outline, ...vectors] : vectors;
     return outline ? [outline] : [];
-  }, [outline, review]);
+  }, [outline, review, rasters.length]);
   const center = useMemo<[number, number]>(() => {
     return collectionCenter((map.payload?.area.aoi ?? null) as FeatureCollection | null) ?? [116.4, 39.9];
   }, [map.payload]);
@@ -111,8 +125,9 @@ export function QcPage() {
       <MapView
         bare
         layers={layers}
+        rasters={rasters}
         center={center}
-        fitToken={`${product?.id ?? "empty"}:${layers.map((layer) => layer.id).join(",")}`}
+        fitToken={`${product?.id ?? "empty"}:${layers.map((layer) => layer.id).join(",")}:${rasters.map((raster) => raster.id).join(",")}`}
       />
       <Stepper index={published ? 3 : 2} complete={published} />
       <aside className="panel float desk-card">
@@ -139,7 +154,16 @@ export function QcPage() {
                 {pending ? "待质检" : published ? "已发布" : draft ? "草稿" : "已撤回"}
               </span>{" "}
               · v{product.version} · {sceneLabel(product.scene_code)}
+              {formatWindow(product.acquisition_start, product.acquisition_end)
+                ? ` · ${formatWindow(product.acquisition_start, product.acquisition_end)}`
+                : ""}
+              {product.s1_product_id ? ` · Sentinel-1 ${product.s1_product_id}` : ""}
             </p>
+            {productQcWarnings(product.metadata_json).map((line) => (
+              <div className="banner warn" key={line}>
+                质控提示：{line}
+              </div>
+            ))}
             {draft && product.re_qc_required && <p className="hint">须重新质检。不能从草稿直接发布。</p>}
             {withdrawn && product.withdraw_reason && <p className="hint">撤回原因：{product.withdraw_reason}</p>}
             {missingBaseline && (

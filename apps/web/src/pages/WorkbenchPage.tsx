@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { api, type Product, type Scene, type SceneActivation, type Task } from "../api/client";
+import { api, type Product, type Scene, type SceneActivation, type Task } from "@sarap/api-client";
 import { useAuth } from "../auth/AuthContext";
 import { MapView } from "../features/map/MapView";
 import { collectionCenter } from "../features/map/layers";
@@ -21,7 +21,7 @@ export function WorkbenchPage() {
   const area = areas.find((item) => item.is_pilot) ?? areas[0];
   const map = usePublishedMap(area?.id ?? "", project?.id);
 
-  function reload() {
+  function reload(silent = false) {
     if (!project) return;
     Promise.all([api.tasks(project.id), api.products(project.id), api.activations(project.id), api.scenes()])
       .then(([nextTasks, nextProducts, nextActivations, nextScenes]) => {
@@ -29,8 +29,11 @@ export function WorkbenchPage() {
         setProducts(nextProducts);
         setActivations(nextActivations);
         setScenes(nextScenes);
+        if (!silent) setError("");
       })
-      .catch((err: Error) => setError(err.message));
+      .catch((err: Error) => {
+        if (!silent || tasks.length === 0) setError(err.message);
+      });
   }
 
   useEffect(() => {
@@ -39,7 +42,7 @@ export function WorkbenchPage() {
 
   useEffect(() => {
     if (!tasks.some((task) => task.status === "queued" || task.status === "running")) return;
-    const timer = window.setInterval(reload, 4000);
+    const timer = window.setInterval(() => reload(true), 4000);
     return () => window.clearInterval(timer);
   }, [project, tasks]);
 

@@ -1,4 +1,4 @@
-import { apiBase, type MapPayload, type MapRasterLayer } from "../../api/client";
+import { tileUrl, type MapPayload, type MapRasterLayer } from "@sarap/api-client";
 import { COLORS, type FeatureCollection, type LayerSpec } from "./layers";
 
 export type RasterSpec = {
@@ -48,7 +48,7 @@ export function rasterSpecs(
         id,
         title: safeTitle(raster.title, product.flood_event_status),
         visible: hidden[id] !== true,
-        url: `${apiBase()}${raster.tile_template}`,
+        url: tileUrl(raster.tile_template),
         bounds,
       },
     ];

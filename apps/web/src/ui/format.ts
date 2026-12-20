@@ -1,4 +1,4 @@
-import type { Product, Task } from "../api/client";
+import type { Product, Task } from "@sarap/api-client";
 
 const SHANGHAI = "Asia/Shanghai";
 

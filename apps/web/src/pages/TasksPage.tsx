@@ -1,13 +1,12 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { ApiError, api, type DataAsset, type Dataset, type Product, type Task } from "../api/client";
+import { ApiError, api, type DataAsset, type Dataset, type Product, type Task } from "@sarap/api-client";
 import { useAuth } from "../auth/AuthContext";
 import { useProject } from "../shell/ProjectContext";
-import { isInProgress, sceneLabel, taskPhase } from "../ui/format";
+import { formatWindow, isInProgress, sceneLabel, taskPhase } from "../ui/format";
+import { isActiveTask, taskClock, taskFailureDiagnostic } from "../ui/taskStatus";
 import { MiniRiver } from "../ui/MiniRiver";
 import { StageTrack } from "../ui/StageBar";
-
-const ACTIVE = new Set(["queued", "running"]);
 type Filter = "active" | "qc" | "published" | "all";
 
 export function TasksPage() {
@@ -29,7 +28,7 @@ export function TasksPage() {
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState<Filter>("active");
 
-  function reload() {
+  function reload(silent = false) {
     if (!project) return;
     Promise.all([api.tasks(project.id), api.products(project.id), api.datasets(project.id), api.dataAssets(project.id, "published")])
       .then(([nextTasks, nextProducts, nextDatasets, nextAssets]) => {
@@ -37,8 +36,11 @@ export function TasksPage() {
         setProducts(nextProducts);
         setDatasets(nextDatasets);
         setAssets(nextAssets);
+        if (!silent) setError("");
       })
-      .catch((err) => setError(err.message));
+      .catch((err) => {
+        if (!silent || tasks.length === 0) setError(err.message);
+      });
   }
 
   useEffect(() => {
@@ -57,8 +59,8 @@ export function TasksPage() {
 
   useEffect(() => {
     if (!project) return;
-    if (!tasks.some((task) => ACTIVE.has(task.status))) return;
-    const timer = window.setInterval(reload, 3000);
+    if (!tasks.some((task) => isActiveTask(task.status))) return;
+    const timer = window.setInterval(() => reload(true), 3000);
     return () => window.clearInterval(timer);
   }, [project, tasks]);
 
@@ -183,7 +185,15 @@ export function TasksPage() {
                 </Link>
                 <div className="task-meta">
                   {sceneLabel(task.scene_code)} · {areaName}
+                  {formatWindow(task.acquisition_start, task.acquisition_end) ? ` · ${formatWindow(task.acquisition_start, task.acquisition_end)}` : ""}
+                  {task.s1_product_id ? ` · Sentinel-1 ${task.s1_product_id}` : ""}
                 </div>
+                {isActiveTask(task.status) && taskClock(task).elapsedLabel && (
+                  <div className="task-meta">已用时 {taskClock(task).elapsedLabel}{task.step ? ` · ${task.step}` : ""}</div>
+                )}
+                {phase.failed && taskFailureDiagnostic(task) && (
+                  <div className="task-meta">{taskFailureDiagnostic(task)?.code || task.error_message}</div>
+                )}
                 <StageTrack index={phase.index} failed={phase.failed} />
               </div>
               <div className="task-aside">

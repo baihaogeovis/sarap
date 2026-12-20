@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import type Map from "ol/Map";
-import { ApiError, api, type Briefing, type BriefingDocument } from "../api/client";
+import { ApiError, api, type Briefing, type BriefingDocument } from "@sarap/api-client";
 import { useAuth } from "../auth/AuthContext";
 import { BriefingSheet } from "../features/briefing/BriefingSheet";
+import { GeoPdfButton } from "../features/GeoPdfButton";
 import { exportMapPng } from "../features/map/exportPng";
 
 export function BriefingPage() {
@@ -62,14 +63,7 @@ export function BriefingPage() {
         </p>
         <p className="hint mt8">主图只取已发布产品。未经质检发布的成果不得进入简报。</p>
         <div className="btn-row mt16">
-          <button
-            className="btn"
-            type="button"
-            disabled={!document?.geopdf_path}
-            onClick={() => api.download(document?.geopdf_path || "", "emergency-map.pdf").catch(() => setError("GeoPDF 下载失败"))}
-          >
-            导出 PDF
-          </button>
+          <GeoPdfButton path={document?.geopdf_path} className="btn" />
           <button className="btn ghost" type="button" onClick={() => mapRef.current && exportMapPng(mapRef.current, "briefing.png")}>
             导出 PNG
           </button>
