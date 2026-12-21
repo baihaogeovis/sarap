@@ -5,14 +5,16 @@ from datetime import datetime, timezone
 
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.deps import Principal
 from app.core.responses import APIError
 from app.models import Area, DataAssetVersion, Dataset, ProcessingJob, Scene, SceneActivation, Task
 from app.models.base import utcnow
 from app.services import audit
-from app.services.engine_client import get_engine_client
+from app.services.engine_client import get_engine_client, normalize_job
 
-HARD_ERROR_CODES = {"PROCESSING_FAILED", "GRID_MISALIGNED", "COVERAGE_TOO_LOW"}
+HARD_ERROR_CODES = {"PROCESSING_FAILED", "GRID_MISALIGNED", "COVERAGE_TOO_LOW", "TASK_TIMEOUT"}
+ENGINE_MODES = {"mock", "snap"}
 
 
 def require_scene_enabled(db: Session, project_id: uuid.UUID, scene_code: str) -> tuple[Scene, SceneActivation]:
@@ -27,6 +29,12 @@ def require_scene_enabled(db: Session, project_id: uuid.UUID, scene_code: str) -
     if activation is None or activation.status != "enabled":
         raise APIError(409, "scene_not_activated", f"Scene '{scene_code}' is not enabled on this project")
     return scene, activation
+
+
+def require_area_accepts_new_tasks(area: Area | None) -> None:
+    """Disabled areas cannot start new tasks. In-flight jobs keep running."""
+    if area is not None and area.status not in {"", "active"}:
+        raise APIError(409, "area_disabled", "Area is disabled; new tasks cannot be created")
 
 
 
@@ -72,6 +80,7 @@ def build_engine_payload(db: Session, task: Task) -> dict:
         "task_type": task.task_type,
         "priority": "emergency" if task.emergency else task.priority,
         "params": params,
+        "execution_mode": requested_engine_mode(),
     }
     if task.scene_id is not None:
         payload["scene_id"] = str(task.scene_id)
@@ -160,13 +169,21 @@ def build_engine_payload(db: Session, task: Task) -> dict:
     return payload
 
 
+def requested_engine_mode() -> str:
+    mode = (settings.engine_mode or "mock").strip().lower()
+    if mode not in ENGINE_MODES:
+        return "mock"
+    return mode
+
+
 def dispatch(db: Session, task: Task, principal: Principal) -> Task:
     client = get_engine_client()
     payload = build_engine_payload(db, task)
     try:
-        result = client.submit_job(payload)
+        result = normalize_job(client.submit_job(payload))
     except APIError as exc:
         task.status = "failed"
+        task.error_code = "ENGINE_UNAVAILABLE"
         task.error_message = exc.message
         task.finished_at = utcnow()
         db.add(task)
@@ -184,8 +201,19 @@ def dispatch(db: Session, task: Task, principal: Principal) -> Task:
         db.flush()
         raise
     task.engine_job_id = str(result.get("job_id") or result.get("id") or "")
-    task.status = "queued"
-    task.step = str(result.get("state") or "accepted")
+    # Submit only queues the engine job. A long SNAP run must not block this call.
+    engine_status = str(result.get("status") or result.get("state") or "accepted")
+    if engine_status in {"succeeded", "failed", "cancelled"}:
+        # Inline engines used in some demos may finish before the HTTP response.
+        task.status = engine_status
+    else:
+        task.status = "queued"
+    task.step = engine_status or "accepted"
+    task.progress_json = {
+        **(task.progress_json or {}),
+        "execution_mode": payload.get("execution_mode"),
+        "engine_status": engine_status,
+    }
     if task.submitted_at is None:
         task.submitted_at = utcnow()
     db.add(
@@ -282,10 +310,19 @@ def _as_utc(value):
 
 def apply_event(db: Session, task: Task, payload: dict) -> Task:
     """Engine / service callback: update status, progress, and UTC time fields."""
+    if task.status in {"succeeded", "failed", "cancelled"} and payload.get("status") not in {
+        None,
+        task.status,
+    }:
+        # Keep the recorded terminal diagnosis, including TASK_TIMEOUT.
+        if task.error_code == "TASK_TIMEOUT":
+            return task
     if "progress" in payload:
         task.progress = int(payload["progress"])
     if "progress_json" in payload and isinstance(payload["progress_json"], dict):
-        task.progress_json = payload["progress_json"]
+        merged = dict(task.progress_json or {})
+        merged.update(payload["progress_json"])
+        task.progress_json = merged
     if "step" in payload:
         task.step = str(payload["step"])
     if payload.get("log_uri"):
@@ -328,6 +365,111 @@ def apply_event(db: Session, task: Task, payload: dict) -> Task:
     db.add(task)
     db.flush()
     return task
+
+
+def refresh_from_engine(db: Session, task: Task) -> Task:
+    """Pull the latest engine job snapshot when a callback was missed."""
+    if not task.engine_job_id or task.status in {"succeeded", "failed", "cancelled"}:
+        return task
+    try:
+        job = normalize_job(get_engine_client().get_job(task.engine_job_id))
+    except APIError:
+        return task
+    payload: dict = {}
+    status = str(job.get("status") or job.get("state") or "")
+    mapped = {
+        "accepted": "queued",
+        "queued": "queued",
+        "retry_wait": "running",
+        "preempted": "running",
+        "preparing": "running",
+        "snap_running": "running",
+        "extracting": "running",
+        "change_detecting": "running",
+        "impact_mapping": "running",
+        "qc": "running",
+        "ingesting": "running",
+        "running": "running",
+        "succeeded": "succeeded",
+        "failed": "failed",
+        "cancelled": "cancelled",
+    }.get(status)
+    if mapped:
+        payload["status"] = mapped
+        payload["step"] = status
+    if job.get("progress") is not None:
+        payload["progress"] = job.get("progress")
+    if isinstance(job.get("progress_json"), dict):
+        payload["progress_json"] = job["progress_json"]
+    if job.get("error_code"):
+        payload["error_code"] = job["error_code"]
+    if job.get("error_message"):
+        payload["error_message"] = job["error_message"]
+    if job.get("log_uri"):
+        payload["log_uri"] = job["log_uri"]
+    if payload:
+        apply_event(db, task, payload)
+    return task
+
+
+def mark_timeout(db: Session, task: Task, *, timeout_seconds: int | None = None) -> Task:
+    limit = int(timeout_seconds if timeout_seconds is not None else settings.task_timeout_seconds)
+    task.status = "failed"
+    task.error_code = "TASK_TIMEOUT"
+    task.error_message = f"Task exceeded the configured timeout of {limit} seconds"
+    task.finished_at = utcnow()
+    progress = dict(task.progress_json or {})
+    progress["timeout_seconds"] = limit
+    progress["timed_out_at"] = utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+    task.progress_json = progress
+    if task.engine_job_id:
+        try:
+            get_engine_client().cancel_job(task.engine_job_id)
+        except APIError as exc:
+            task.error_message = f"{task.error_message}; cancel after timeout: {exc.message}"
+    db.add(task)
+    audit.record(
+        db,
+        actor_type="service",
+        actor_id=None,
+        action="task.timeout",
+        resource_type="task",
+        resource_id=str(task.id),
+        org_id=task.org_id,
+        project_id=task.project_id,
+        after={"error_code": "TASK_TIMEOUT", "timeout_seconds": limit, "step": task.step},
+    )
+    db.flush()
+    return task
+
+
+def enforce_timeout(db: Session, task: Task) -> Task:
+    if task.status not in {"queued", "running"}:
+        return task
+    started = task.started_at or task.submitted_at or task.created_at
+    if started is None:
+        return task
+    if started.tzinfo is None:
+        started = started.replace(tzinfo=timezone.utc)
+    elapsed = (utcnow() - started.astimezone(timezone.utc)).total_seconds()
+    if elapsed > int(settings.task_timeout_seconds):
+        return mark_timeout(db, task)
+    return task
+
+
+def sweep_timeouts(db: Session) -> int:
+    rows = (
+        db.query(Task)
+        .filter(Task.status.in_(("queued", "running")), Task.deleted_at.is_(None))
+        .all()
+    )
+    n = 0
+    for task in rows:
+        before = task.status
+        enforce_timeout(db, task)
+        if before != task.status:
+            n += 1
+    return n
 
 
 def get_area(db: Session, area_id, org_id) -> Area:

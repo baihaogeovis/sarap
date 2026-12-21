@@ -9,19 +9,29 @@ from sqlalchemy.orm import Session
 from app.api.v1.serializers import product_out
 from app.core.db import get_db
 from app.core.deps import Principal, get_current_principal
-from app.core.responses import APIError, bytes_response, ok
+from app.core.responses import APIError, bytes_response, ok, stream_uri_response
 from app.models import Area, Dataset, ImpactStat, Product, ProductLayer, Project, Scene, Task
 from app.schemas.common import ImpactStatOut, ProductIn, ProductLayerOut, TransitionIn
 from app.schemas.map_view import MapEnvelope
 from app.services import product as product_service
 from app.services.baselines import fill_imagery_fields, require_applicable_version
-from app.services.display_raster import cog_bytes, decode_display, render_tile, sample_hit
+from app.services.display_raster import (
+    cog_bytes,
+    decode_display,
+    display_from_file,
+    render_tile,
+    render_tile_from_file,
+    sample_hit,
+    sample_hit_file,
+)
 from app.services.map_layers import (
     DISPLAY_CRS,
     emergency_pdf_bytes,
+    emergency_pdf_uri,
     load_layer_geojson,
     published_map,
 )
+from app.services.storage import exists as storage_exists
 
 router = APIRouter(prefix="/products", tags=["products"])
 
@@ -52,9 +62,12 @@ def _layer(db: Session, product: Product, layer_key: str) -> ProductLayer:
 
 def _display_or_404(layer: ProductLayer):
     decoded = decode_display(layer.metadata_json or {})
-    if decoded is None:
+    if decoded is not None:
+        return decoded[0], decoded[1], None
+    display = display_from_file(layer.storage_uri, layer.metadata_json)
+    if display is None:
         raise APIError(404, "not_displayable", "Layer has no display raster")
-    return decoded
+    return None, display, layer.storage_uri
 
 
 @router.get("")
@@ -191,7 +204,11 @@ def create_product(
     row.flood_event_status = product_service.flood_event_status_for(db, row, has_result=True)
     db.add(row)
     db.flush()
-    product_service.sync_layers(db, row, body.artifacts_json)
+    from app.services.artifacts import persist_product_artifacts
+
+    artifacts = persist_product_artifacts(row, body.artifacts_json)
+    row.artifacts_json = artifacts
+    product_service.sync_layers(db, row, artifacts)
     product_service.sync_area_stats(db, row)
     product_service.sync_cross_stats(
         db,
@@ -378,8 +395,9 @@ def layer_tile(
     _require_visible(principal, row)
     if z < 0 or z > 22 or x < 0 or y < 0 or x >= 2**z or y >= 2**z:
         raise APIError(404, "not_found", "Tile is outside the world")
-    rgba, display = _display_or_404(_layer(db, row, layer_key))
-    return Response(content=render_tile(rgba, display, z, x, y), media_type="image/png", headers={"Cache-Control": "private, max-age=60"})
+    rgba, display, uri = _display_or_404(_layer(db, row, layer_key))
+    png = render_tile_from_file(uri, display, z, x, y) if uri else render_tile(rgba, display, z, x, y)
+    return Response(content=png, media_type="image/png", headers={"Cache-Control": "private, max-age=60"})
 
 
 @router.get(
@@ -397,7 +415,10 @@ def layer_cog(
     principal.require("product.read")
     row = _get(db, product_id, principal.org_id)
     _require_visible(principal, row)
-    rgba, display = _display_or_404(_layer(db, row, layer_key))
+    layer = _layer(db, row, layer_key)
+    rgba, display, uri = _display_or_404(layer)
+    if uri and storage_exists(uri):
+        return stream_uri_response(request, uri, "image/tiff", filename=f"{layer_key}.tif")
     try:
         data = cog_bytes(rgba, display)
     except (ValueError, RuntimeError) as exc:
@@ -434,10 +455,13 @@ def identify_product(
         if layer is None:
             continue
         decoded = decode_display(layer.metadata_json or {})
-        if decoded is None:
-            continue
-        rgba, display = decoded
-        if sample_hit(rgba, display, lon, lat):
+        if decoded is not None:
+            rgba, display = decoded
+            hit = sample_hit(rgba, display, lon, lat)
+        else:
+            display = display_from_file(layer.storage_uri, layer.metadata_json)
+            hit = bool(display and sample_hit_file(layer.storage_uri, display, lon, lat))
+        if hit:
             hits.append({"layer_key": key, "title": title, "kind": kind})
     return ok({"hits": hits}, meta={"crs": DISPLAY_CRS})
 
@@ -457,6 +481,9 @@ def emergency_map_pdf(
     row = _get(db, product_id, principal.org_id)
     if row.status != "published":
         raise APIError(404, "not_found", "GeoPDF is available after the product is published")
+    uri = emergency_pdf_uri(db, row)
+    if uri:
+        return stream_uri_response(request, uri, "application/pdf", filename="emergency-map.pdf")
     data = emergency_pdf_bytes(db, row)
     if data is None:
         raise APIError(404, "not_found", "This published product has no GeoPDF")

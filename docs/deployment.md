@@ -98,6 +98,10 @@ python -m sarap_engine.demo_mock --with-baseline
 
 真实 SNAP 模式需要环境里有 `gpt`。找不到时引擎返回 `GPT_NOT_FOUND` 并失败，不得自动改走 mock。当前镜像不安装 SNAP。
 
+平台侧用 `SARAP_ENGINE_MODE=mock|snap` 决定提交给引擎的 `execution_mode`，与 API 宿主机是否安装 `gpt` 无关。提交只等待引擎接受作业；长任务靠 `/internal/tasks/{id}/progress` 与 `/events` 回写步骤、进度、日志和错误码。超过 `SARAP_TASK_TIMEOUT_SECONDS` 仍未结束时，任务记为 `TASK_TIMEOUT`，不会静默失败。
+
+真实 Sentinel-1、常年水体本底和影响底图用 `apps/api` 的入库命令写入，见 [apps/api/README.md](../apps/api/README.md)。大 COG 落到 `SARAP_STORAGE_ROOT` 或 MinIO，瓦片按窗口读取，下载支持 Range。
+
 ### 在一张图里看淹没范围
 
 引擎跑完后产品仍是 `draft`，默认一张图不会画它。用值班员或管理员账号到「质检 / 发布」，先提交质检，再从待质检发布，然后打开「一张图」，选刚才的区域。

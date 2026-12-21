@@ -243,7 +243,10 @@ def test_mock_e2e_with_public_validation_impacts(tmp_path):
     assert "flood_depth" not in blob
 
 
-def test_snap_mode_without_gpt_via_api(tmp_path):
+def test_snap_mode_without_gpt_via_api(tmp_path, monkeypatch):
+    # Force the missing-gpt path even when the host has SNAP installed.
+    monkeypatch.setattr("sarap_engine.plugins.snap.plugin.find_gpt", lambda binary="gpt": None)
+    monkeypatch.setattr("sarap_engine.plugins.snap.runner.find_gpt", lambda binary="gpt": None)
     app, _ = _app(tmp_path)
     client = TestClient(app)
     payload = _payload(with_baseline=False, mode="snap")

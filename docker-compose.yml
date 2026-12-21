@@ -53,8 +53,15 @@ services:
       SARAP_S3_ACCESS_KEY: sarap
       SARAP_S3_SECRET_KEY: sarap-dev-secret
       SARAP_S3_BUCKET: sarap
+      SARAP_ENGINE_MODE: mock
+      SARAP_STORAGE_BACKEND: local
+      SARAP_STORAGE_ROOT: /data/platform-store
+      SARAP_TASK_TIMEOUT_SECONDS: "14400"
     ports:
       - "8000:8000"
+    volumes:
+      - platform-store:/data/platform-store
+      - engine-work:/data/engine-work
     depends_on:
       postgres:
         condition: service_healthy
@@ -110,3 +117,4 @@ volumes:
   postgres-data:
   minio-data:
   engine-work:
+  platform-store:

@@ -15,7 +15,7 @@ from pyproj.exceptions import CRSError
 from sqlalchemy.orm import Session
 
 from app.models import Area, ImpactStat, Product, ProductLayer
-from app.services.display_raster import bounds_4326, decode_display
+from app.services.display_raster import bounds_4326, decode_display, display_from_file
 
 DISPLAY_CRS = "EPSG:4326"
 _GEOGRAPHIC = {"EPSG:4326", "EPSG:4490", "CRS84", "OGC:CRS84"}
@@ -322,9 +322,9 @@ def raster_layers_for(db: Session, product: Product) -> list[dict[str, Any]]:
         if layer is None:
             continue
         decoded = decode_display(layer.metadata_json or {})
-        if decoded is None:
+        display = decoded[1] if decoded is not None else display_from_file(layer.storage_uri, layer.metadata_json)
+        if display is None:
             continue
-        _rgba, display = decoded
         bounds = bounds_4326(display)
         if bounds is None:
             continue
@@ -342,40 +342,62 @@ def raster_layers_for(db: Session, product: Product) -> list[dict[str, Any]]:
     return layers
 
 
-def geopdf_path_for(db: Session, product: Product) -> str | None:
-    layer = (
+def geopdf_layer(db: Session, product: Product) -> ProductLayer | None:
+    return (
         db.query(ProductLayer)
         .filter(ProductLayer.product_id == product.id, ProductLayer.layer_key == "thematic_map_pdf")
         .one_or_none()
     )
+
+
+def geopdf_path_for(db: Session, product: Product) -> str | None:
+    layer = geopdf_layer(db, product)
     if layer is None:
         return None
     blob = (layer.metadata_json or {}).get("pdf_b64")
-    if not isinstance(blob, str) or not blob:
-        return None
-    return f"/products/{product.id}/emergency-map.pdf"
+    if isinstance(blob, str) and blob:
+        return f"/products/{product.id}/emergency-map.pdf"
+    from app.services.storage import exists as storage_exists
+
+    if layer.storage_uri and storage_exists(layer.storage_uri):
+        return f"/products/{product.id}/emergency-map.pdf"
+    return None
 
 
 def emergency_pdf_bytes(db: Session, product: Product) -> bytes | None:
     import base64
 
-    layer = (
-        db.query(ProductLayer)
-        .filter(ProductLayer.product_id == product.id, ProductLayer.layer_key == "thematic_map_pdf")
-        .one_or_none()
-    )
+    layer = geopdf_layer(db, product)
     if layer is None:
         return None
     blob = (layer.metadata_json or {}).get("pdf_b64")
-    if not isinstance(blob, str) or not blob:
+    if isinstance(blob, str) and blob:
+        try:
+            data = base64.b64decode(blob, validate=True)
+        except (ValueError, TypeError):
+            data = b""
+        if data.startswith(b"%PDF"):
+            return data
+    if layer.storage_uri:
+        from app.services.storage import exists as storage_exists
+        from app.services.storage import iter_bytes
+
+        if storage_exists(layer.storage_uri):
+            data = b"".join(iter_bytes(layer.storage_uri))
+            if data.startswith(b"%PDF"):
+                return data
+    return None
+
+
+def emergency_pdf_uri(db: Session, product: Product) -> str | None:
+    layer = geopdf_layer(db, product)
+    if layer is None or not layer.storage_uri:
         return None
-    try:
-        data = base64.b64decode(blob, validate=True)
-    except (ValueError, TypeError):
-        return None
-    if not data.startswith(b"%PDF"):
-        return None
-    return data
+    from app.services.storage import exists as storage_exists
+
+    if storage_exists(layer.storage_uri):
+        return layer.storage_uri
+    return None
 
 
 def emergency_document(db: Session, product: Product) -> dict[str, Any] | None:

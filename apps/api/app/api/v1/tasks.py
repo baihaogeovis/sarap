@@ -54,6 +54,7 @@ def create_task(
         raise APIError(404, "not_found", "Project not found")
     scene, activation = task_service.require_scene_enabled(db, body.project_id, body.scene_code)
     area = task_service.get_area(db, body.area_id, principal.org_id) if body.area_id else None
+    task_service.require_area_accepts_new_tasks(area)
     dataset = db.get(Dataset, body.imagery_dataset_id) if body.imagery_dataset_id else None
     if body.imagery_dataset_id and (dataset is None or dataset.org_id != principal.org_id):
         raise APIError(404, "not_found", "Imagery dataset not found")
@@ -144,7 +145,12 @@ def get_task(
     db: Session = Depends(get_db),
 ):
     principal.require("task.read")
-    return ok(task_out(_get_task(db, task_id, principal.org_id)).model_dump(mode="json"))
+    row = _get_task(db, task_id, principal.org_id)
+    task_service.enforce_timeout(db, row)
+    task_service.refresh_from_engine(db, row)
+    db.commit()
+    db.refresh(row)
+    return ok(task_out(row).model_dump(mode="json"))
 
 
 @router.post("/{task_id}/cancel")

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -12,6 +13,27 @@ from app.core.db import SessionLocal, engine
 from app.core.responses import register_exception_handlers
 from app.models import Base
 from app.services.seed import seed_if_empty
+from app.services.task import sweep_timeouts
+
+
+async def _timeout_watchdog(stop: asyncio.Event) -> None:
+    interval = max(5.0, float(settings.task_watchdog_interval_seconds))
+    while not stop.is_set():
+        db = SessionLocal()
+        try:
+            changed = sweep_timeouts(db)
+            if changed:
+                db.commit()
+            else:
+                db.rollback()
+        except Exception:
+            db.rollback()
+        finally:
+            db.close()
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=interval)
+        except TimeoutError:
+            continue
 
 
 @asynccontextmanager
@@ -24,7 +46,20 @@ async def lifespan(_: FastAPI):
             seed_if_empty(db)
         finally:
             db.close()
-    yield
+    stop = asyncio.Event()
+    watchdog = None
+    if settings.task_watchdog_enabled:
+        watchdog = asyncio.create_task(_timeout_watchdog(stop))
+    try:
+        yield
+    finally:
+        stop.set()
+        if watchdog is not None:
+            watchdog.cancel()
+            try:
+                await watchdog
+            except (asyncio.CancelledError, Exception):
+                pass
 
 
 app = FastAPI(

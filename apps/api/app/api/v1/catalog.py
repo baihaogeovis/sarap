@@ -12,6 +12,7 @@ from app.models import BaselineAsset, Dataset
 from app.models.base import utcnow
 from app.schemas.common import BaselineIn, BaselineOut, BaselineReviewIn, DatasetIn, DatasetOut
 from app.services import audit
+from app.services.real_ingest import ingest_sentinel1_dataset
 
 router = APIRouter(tags=["catalog"])
 
@@ -57,6 +58,36 @@ def create_dataset(
         tags=body.tags,
     )
     db.add(row)
+    db.commit()
+    db.refresh(row)
+    return ok(DatasetOut.model_validate(row).model_dump(mode="json"), status_code=201)
+
+
+@router.post("/datasets/ingest")
+def ingest_dataset(
+    body: dict,
+    principal: Principal = Depends(get_current_principal),
+    db: Session = Depends(get_db),
+):
+    """Ingest a staged Sentinel-1 SAFE directory, zip, or object-storage URI."""
+    principal.require("dataset.write")
+    uri = str((body or {}).get("storage_uri") or (body or {}).get("uri") or "")
+    if not uri:
+        raise APIError(422, "validation_error", "storage_uri is required")
+    project_id = body.get("project_id")
+    if project_id:
+        try:
+            project_id = uuid.UUID(str(project_id))
+        except ValueError as exc:
+            raise APIError(422, "validation_error", "project_id is not a UUID") from exc
+    row = ingest_sentinel1_dataset(
+        db,
+        org_id=principal.org_id,
+        project_id=project_id,
+        uri=uri,
+        code=body.get("code"),
+        name=body.get("name"),
+    )
     db.commit()
     db.refresh(row)
     return ok(DatasetOut.model_validate(row).model_dump(mode="json"), status_code=201)

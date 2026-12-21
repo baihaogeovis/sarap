@@ -9,6 +9,10 @@ os.environ.setdefault("SARAP_SEED_ON_STARTUP", "false")
 os.environ.setdefault("SARAP_SECRET_KEY", "test-secret-key-please-use-32b!")
 os.environ.setdefault("SARAP_INTERNAL_TOKEN", "test-internal-token")
 os.environ.setdefault("SARAP_ENGINE_TOKEN", "test-internal-token")
+os.environ.setdefault("SARAP_TASK_WATCHDOG_ENABLED", "false")
+os.environ.setdefault("SARAP_ENGINE_MODE", "mock")
+os.environ.setdefault("SARAP_STORAGE_BACKEND", "local")
+os.environ.setdefault("SARAP_STORAGE_ROOT", "/tmp/sarap-api-test-store")
 
 import pytest
 from fastapi.testclient import TestClient

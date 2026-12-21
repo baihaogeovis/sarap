@@ -132,6 +132,7 @@ class DatasetOut(ORMModel):
     time_end: datetime | None = None
     s1_product_id: str = ""
     storage_uri: str
+    checksum: str = ""
     metadata_json: dict[str, Any]
     status: str
 
