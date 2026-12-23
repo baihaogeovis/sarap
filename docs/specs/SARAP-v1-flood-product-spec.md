@@ -331,8 +331,7 @@ flood_event = water_current − water_baseline_effective
 | saveDEM | true | 供坡度/质控 |
 | saveIncidenceAngleFromEllipsoid 或对应入射角波段 | true | 供入射角过滤 |
 | saveLatLon | false | 除非调试 |
-| maskOutAreaWithoutElevation | true | |
-| nodataValueAtSea | 按试点区 | **沿海试点必须关闭「把海面当 nodata」的误伤**；内陆默认可开。配置项 `mask_sea_nodata` |
+| nodataValueAtSea | 按试点区 | SNAP 10 `Terrain-Correction`（`RangeDopplerGeocodingOp`）用此键对应界面「Mask out areas with no elevation」。**沿海试点必须关闭「把海面当 nodata」的误伤**；内陆默认可开。配置项 `mask_sea_nodata` |
 | alignToStandardGrid | true | 便于与本底、多时相对齐 |
 | standardGridOriginX/Y | 按试点区锁定的网格原点 | 同一试点区所有产品、本底必须落在同一 10 m 网格 |
 
